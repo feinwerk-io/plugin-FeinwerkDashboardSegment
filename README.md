@@ -61,7 +61,7 @@ Documentation: [plugins.feinwerk.io](https://plugins.feinwerk.io/en/plugins/Fein
 - A small **bar under the widget header** shows the active segment and time range, each with a **×**
   to remove it (back to the dashboard default / the dashboard time range).
 
-Precedence: `per‑widget override (server‑rendered widgets)  >  dashboard default (= the dashboard's global segment)  >  the segment you had before`.
+Precedence: `per‑widget setting (report tables)  >  segment picked at the top during the visit  >  dashboard default (= the dashboard's global segment)  >  the segment you had before`.
 
 ## How it works
 
@@ -140,8 +140,10 @@ Set the segment a dashboard opens with (`__none__` for all data, an empty value 
 
     index.php?module=API&method=FeinwerkDashboardSegment.setDashboardDefaultSegment&idDashboard=1&idSite=1&segment=deviceType%3D%3Dsmartphone&format=json&token_auth=...
 
-Invalid values answer with HTTP 400 and name the parameter; a setting that belongs to another user answers with
-HTTP 409. The saved segments to choose from come from Matomo's own `SegmentEditor.getAll`.
+Invalid periods, dates and widget ids answer with HTTP 400 and name the parameter and the allowed forms; a setting that
+belongs to another user answers with HTTP 409. The saved segments to choose from come from Matomo's own
+`SegmentEditor.getAll`, the dashboards with their widgets from `Dashboard.getDashboards`; add `filter_limit=-1` to both
+calls, because Matomo otherwise returns only the first 100 entries of a list.
 
 ## Known limitations / roadmap
 
@@ -154,6 +156,8 @@ HTTP 409. The saved segments to choose from come from Matomo's own `SegmentEdito
   *exception* on those reactive widgets: they follow the dashboard default, so their per‑widget
   pickers stay hidden. Per‑widget overrides still apply to the standard server‑rendered report
   widgets (the majority).
+- The segment you had before a dashboard with a default is remembered per browser tab. Opening such a dashboard from a
+  bookmark in a new tab has nothing to come back to: the default then stays at the top after you leave.
 - Planned: bulk segment assignment.
 
 ## Installing the Feinwerk Connector

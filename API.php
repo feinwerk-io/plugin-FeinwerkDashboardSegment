@@ -11,6 +11,7 @@ namespace Piwik\Plugins\FeinwerkDashboardSegment;
 
 use Piwik\Piwik;
 use Piwik\Plugins\FeinwerkDashboardSegment\Dao\WidgetSettings;
+use Piwik\Period\Factory as PeriodFactory;
 use Piwik\Plugins\FeinwerkDashboardSegment\Exception\InvalidRequestException;
 
 /**
@@ -45,20 +46,21 @@ class API extends \Piwik\Plugin\API
      *
      * @param int $idDashboard the dashboard number of the calling user (iddashboard of Dashboard.getDashboards)
      * @param int $idSite the website (idsite, greater than 0)
-     * @param string $widgetUniqueId the widget's instance id (`dsSegId` in its parameters in the dashboard layout); not empty
-     * @param string $segment a Matomo segment definition (for example "deviceType==smartphone"), "__none__" for no
-     *        segment (all data, also when the dashboard has a default), or "" to remove the widget's own setting so it
-     *        follows the dashboard default again
+     * @param string $widgetUniqueId the widget's instance id (`dsSegId` in its parameters in the dashboard layout); not
+     *        empty, at most 255 characters, not "__dashboard_default__" (reserved for the dashboard default)
+     * @param string $segment a Matomo segment definition (for example "deviceType==smartphone", also URL-encoded as in a
+     *        Matomo URL), "__none__" for no segment (all data, also when the dashboard has a default), or empty (the
+     *        default, also when left out) to remove the widget's own setting so it follows the dashboard default again
      * @return void nothing; read the stored state with getWidgetSettings
-     * @throws \Exception HTTP 400 when widgetUniqueId is empty or idSite is not positive, 409 when the setting belongs to
-     *         another user
+     * @throws \Exception HTTP 400 when widgetUniqueId is empty, too long or reserved, or idSite is not positive, 409 when
+     *         the setting belongs to another user
      */
-    public function setWidgetSegment(int $idDashboard, int $idSite, string $widgetUniqueId, string $segment): void
+    public function setWidgetSegment(int $idDashboard, int $idSite, string $widgetUniqueId, string $segment = ''): void
     {
         $login = $this->checkAndGetLogin($idSite);
         // Matomo 6 no longer trims request parameters; a value of only spaces clears like ''.
         $widgetUniqueId = $this->requireWidgetId($widgetUniqueId);
-        $segment = trim($segment);
+        $segment = self::normalizeSegment($segment);
 
         if ($segment === '') {
             $this->dao->clearSegment($login, $idDashboard, $idSite, $widgetUniqueId);
@@ -75,16 +77,19 @@ class API extends \Piwik\Plugin\API
      *
      * @param int $idDashboard the dashboard number of the calling user (iddashboard of Dashboard.getDashboards)
      * @param int $idSite the website (idsite, greater than 0)
-     * @param string $widgetUniqueId the widget's instance id (`dsSegId` in its parameters in the dashboard layout); not empty
-     * @param string $period one of "day", "week", "month", "year", "range", or "" to remove the widget's own time range
+     * @param string $widgetUniqueId the widget's instance id (`dsSegId` in its parameters in the dashboard layout); not
+     *        empty, at most 255 characters, not "__dashboard_default__"
+     * @param string $period one of "day", "week", "month", "year" (if this Matomo offers it), "range", or empty (the
+     *        default, also when left out) to remove the widget's own time range
      * @param string $date for day, week, month and year: "today", "yesterday" or YYYY-MM-DD; for range: "lastN",
-     *        "previousN" (N days, for example "last30") or "YYYY-MM-DD,YYYY-MM-DD" (start not after end); ignored when
-     *        period is ""
+     *        "previousN" (N days, for example "last30") or "YYYY-MM-DD,YYYY-MM-DD" (start not after end); a date Matomo
+     *        can show (not before 1991-08-06); default empty, ignored when period is empty
      * @return void nothing; read the stored state with getWidgetSettings
-     * @throws \Exception HTTP 400 when period or date is not one of the allowed forms, widgetUniqueId is empty or idSite is
-     *         not positive, 409 when the setting belongs to another user
+     * @throws \Exception HTTP 400 when period or date is not one of the allowed forms or Matomo cannot show it,
+     *         widgetUniqueId is empty, too long or reserved, or idSite is not positive, 409 when the setting belongs to
+     *         another user
      */
-    public function setWidgetPeriod(int $idDashboard, int $idSite, string $widgetUniqueId, string $period, string $date): void
+    public function setWidgetPeriod(int $idDashboard, int $idSite, string $widgetUniqueId, string $period = '', string $date = ''): void
     {
         $login = $this->checkAndGetLogin($idSite);
         $widgetUniqueId = $this->requireWidgetId($widgetUniqueId);
@@ -107,16 +112,16 @@ class API extends \Piwik\Plugin\API
      *
      * @param int $idDashboard the dashboard number of the calling user (iddashboard of Dashboard.getDashboards)
      * @param int $idSite the website (idsite, greater than 0)
-     * @param string $segment a Matomo segment definition (for example "deviceType==smartphone"), "__none__" to open the
-     *        dashboard without any segment (all data), or "" to remove the default (the dashboard keeps the segment chosen
-     *        at the top)
+     * @param string $segment a Matomo segment definition (for example "deviceType==smartphone", also URL-encoded as in a
+     *        Matomo URL), "__none__" to open the dashboard without any segment (all data), or empty (the default, also
+     *        when left out) to remove the default (the dashboard keeps the segment chosen at the top)
      * @return void nothing; read the stored state with getWidgetSettings
      * @throws \Exception HTTP 400 when idSite is not positive, 409 when the setting belongs to another user
      */
-    public function setDashboardDefaultSegment(int $idDashboard, int $idSite, string $segment): void
+    public function setDashboardDefaultSegment(int $idDashboard, int $idSite, string $segment = ''): void
     {
         $login = $this->checkAndGetLogin($idSite);
-        $segment = trim($segment);
+        $segment = self::normalizeSegment($segment);
 
         if ($segment === '') {
             $this->dao->clearSegment($login, $idDashboard, $idSite, SegmentResolver::DEFAULT_WIDGET_ID);
@@ -155,14 +160,42 @@ class API extends \Piwik\Plugin\API
         return array('default' => $default, 'widgets' => $all);
     }
 
-    /** The trimmed widget instance id; an empty one answers HTTP 400. */
+    /**
+     * The trimmed widget instance id. Empty, longer than the column (255; MySQL would cut it, and the full id could then
+     * never clear its row) or the dashboard default's reserved key answers HTTP 400.
+     */
     private function requireWidgetId(string $widgetUniqueId): string
     {
         $widgetUniqueId = trim($widgetUniqueId);
         if ($widgetUniqueId === '') {
             throw new InvalidRequestException('widgetUniqueId must not be empty');
         }
+        if ((function_exists('mb_strlen') ? mb_strlen($widgetUniqueId, 'UTF-8') : strlen($widgetUniqueId)) > 255) {
+            throw new InvalidRequestException('widgetUniqueId must have at most 255 characters');
+        }
+        if ($widgetUniqueId === SegmentResolver::DEFAULT_WIDGET_ID) {
+            throw new InvalidRequestException('widgetUniqueId ' . SegmentResolver::DEFAULT_WIDGET_ID
+                . ' is reserved: use setDashboardDefaultSegment for the dashboard default');
+        }
         return $widgetUniqueId;
+    }
+
+    /**
+     * The trimmed segment as Matomo stores and shows definitions ("deviceType==smartphone", values URL-encoded). Matomo
+     * passes a `segment` parameter of a GET request on as it stands in the URL; a definition that arrives encoded as a
+     * whole ("deviceType%3D%3Dsmartphone") is decoded once. Every definition has an operator (== != <= >= < > =@ !@ =^
+     * =$), so one without "=", "<", ">" or "!@" but with %XX is such a whole-encoded one.
+     */
+    private static function normalizeSegment(string $segment): string
+    {
+        $segment = trim($segment);
+        if ($segment !== '' && $segment !== SegmentResolver::NONE
+            && strpbrk($segment, '=<>') === false && strpos($segment, '!@') === false
+            && preg_match('/%[0-9A-Fa-f]{2}/', $segment)
+        ) {
+            $segment = trim(rawurldecode($segment));
+        }
+        return $segment;
     }
 
     /**
@@ -179,18 +212,39 @@ class API extends \Piwik\Plugin\API
         $pattern = $period === 'range'
             ? '/^(?:(?:last|previous)[1-9]\\d{0,3}|' . $single . ',' . $single . ')$/'
             : '/^(?:today|yesterday|' . $single . ')$/';
+        $allowed = $period === 'range'
+            ? 'use lastN, previousN (N days, for example last30) or YYYY-MM-DD,YYYY-MM-DD'
+            : 'use today, yesterday or YYYY-MM-DD';
         if (!preg_match($pattern, $date)) {
-            throw new InvalidRequestException('Invalid date for period ' . $period);
+            throw new InvalidRequestException('Invalid date for period ' . $period . ': ' . $allowed);
         }
         // calendar dates must exist, and a custom range must not end before it starts
         preg_match_all('/(\\d{4})-(\\d{2})-(\\d{2})/', $date, $days, PREG_SET_ORDER);
         foreach ($days as $day) {
             if (!checkdate((int) $day[2], (int) $day[3], (int) $day[1])) {
-                throw new InvalidRequestException('Invalid date for period ' . $period);
+                throw new InvalidRequestException('Invalid date for period ' . $period . ': ' . $allowed);
             }
         }
         if (count($days) === 2 && strcmp($days[0][0], $days[1][0]) > 0) {
             throw new InvalidRequestException('The range ends before it starts');
+        }
+        $this->assertMatomoCanShow($period, $date);
+    }
+
+    /**
+     * Matomo itself must accept the pair: a period this Matomo offers (enabled_periods_API) and a date it can show (not
+     * before 1991-08-06). Its reason goes into the HTTP 400. Test seam: unit tests run without Matomo's config.
+     */
+    protected function assertMatomoCanShow(string $period, string $date): void
+    {
+        try {
+            $built = PeriodFactory::build($period, $date);
+            // a range reads its dates only when asked
+            $built->getDateStart();
+            $built->getDateEnd();
+        } catch (\Throwable $e) {
+            throw new InvalidRequestException('Matomo cannot show period ' . $period . ' with date ' . $date . ': '
+                . $e->getMessage());
         }
     }
 

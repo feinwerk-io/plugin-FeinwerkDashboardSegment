@@ -576,7 +576,8 @@ setTimeout(function () {
     // the dashboard creates its widgets in one go; returns the requests that went out and what the calls returned
     function loadWidgets(n) {
         var before = window.__widgetLoads.length, results = [];
-        for (var i = 0; i < n; i++) { results.push(window.widgetsHelper.loadWidgetAjax('w' + i, { dsSegId: 'i' + i }, function () {}, function () {})); }
+        // as Matomo's dashboard does: every widget gets the segment at the top in its parameters
+        for (var i = 0; i < n; i++) { results.push(window.widgetsHelper.loadWidgetAjax('w' + i, { dsSegId: 'i' + i, segment: seg() }, function () {}, function () {})); }
         return { sent: window.__widgetLoads.slice(before), results: results };
     }
     start();

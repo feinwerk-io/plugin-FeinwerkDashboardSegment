@@ -126,6 +126,13 @@ Promise.resolve()
         check(s[0] === 'saveDashboardDefault' && s[2].segmentValue === 'deviceType==smartphone', 'the default gets the new segment, got ' + JSON.stringify(saved));
         check(DS.baselineSegment === 'visitorType==new', 'the user\'s own segment stays the one to come back to, got ' + DS.baselineSegment);
     })
+    // 2b. the default's "New segment" on a dashboard without an earlier default: the segment at the top before the
+    //     editor is the one to come back to, not the new segment (code review 2026-11-29)
+    .then(function () { settings.defaultAction = null; note('default', 'visitorType==returning', { baseline: null }); afterSave('deviceType==smartphone'); return run(); })
+    .then(function () {
+        check(DS.appliedSegment === 'deviceType==smartphone' && DS.baselineSegment === 'visitorType==returning',
+            'without a baseline the segment before the editor comes back, got ' + JSON.stringify([DS.appliedSegment, DS.baselineSegment]));
+    })
     // 3. the saved definition is used where the URL holds it decoded
     .then(function () { note('iwidget2', ''); afterSave('pageUrl=@%2Fshop'); return run(); })
     .then(function () {

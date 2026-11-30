@@ -111,6 +111,12 @@
         }
     }
 
+    // A text (a segment name) inside a notification, which Matomo shows as HTML
+    function htmlText(value) {
+        return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+    }
+
     function notifySaveError() { notify(_pk_translate('FeinwerkDashboardSegment_SaveError'), 'error'); }
 
     // ---- per-instance identity --------------------------------------------------------------
@@ -147,20 +153,19 @@
     }
 
     // Apply a resolved segment action to an outgoing params object. `own`: the widget's own override, not the default.
+    // The dashboard default reaches the widgets through the segment at the top (syncGlobalSegmentForDashboard), like
+    // graphs and Live!, so a segment the user picks at the top during the visit wins for every widget (README); only a
+    // widget's own setting changes its request (code review 2026-11-29).
     function applyAction(params, action, own) {
         delete params[NO_SEGMENT_PARAM];
-        if (!action) { return; }
-        if (action.action === 'remove' && own) {
+        if (!action || !own) { return; }
+        if (action.action === 'remove') {
             // Matomo's ajaxHelper fills a missing or empty segment with the page's one. An explicit empty segment is
             // kept since Matomo 5.14; the marker makes installNoSegmentDefault() keep it on every version. Matomo copies
             // the widget request's parameters into the widget's tables, so their own requests (sorting, paging) carry
             // the marker too, while they leave the empty segment out.
             params.segment = '';
             params[NO_SEGMENT_PARAM] = '1';
-        } else if (action.action === 'remove') {
-            // A dashboard default "all data" cleared the page's segment on entry; a segment chosen at the top during
-            // the visit wins (README), so these widgets follow the page.
-            delete params.segment;
         } else if (action.action === 'set') { params.segment = action.segment; }
         // 'inherit' (or absent) => leave params.segment untouched.
     }
@@ -242,6 +247,81 @@
 
     // ---- core wrapper -----------------------------------------------------------------------
 
+    // ---- widget loads wait for the dashboard's settings -------------------------------------
+    // Peter, 2026-11-29 ("1. ja"): where the plugin's settings answer came after Matomo started the widgets (a slow
+    // server), every widget loaded once without the dashboard's default and once more with it. Until the settings of
+    // the dashboard just entered are known, its widget loads wait here; then they go out with their overrides, or are
+    // dropped when the default changes the segment at the top (Matomo reloads every widget for that). If the settings
+    // never come, they go out after 10 seconds as they are.
+    var settingsKnownFor = null;
+    var heldLoads = [];
+    var holdTimer = null;
+
+    function settingsContext() {
+        return currentIdSite() + '|' + currentDashboardId();
+    }
+
+    function settingsKnown() {
+        return currentDashboardId() === null || settingsKnownFor === settingsContext();
+    }
+
+    function markSettingsKnown() {
+        settingsKnownFor = settingsContext();
+    }
+
+    // Another dashboard (or site) is entered: what waited for the one left never goes out, and its timer stops.
+    function forgetSettingsKnown() {
+        settingsKnownFor = null;
+        takeHeldLoads().forEach(function (held) { held.aborted = true; held.handle.aborted = true; });
+    }
+
+    function takeHeldLoads() {
+        var list = heldLoads;
+        heldLoads = [];
+        if (holdTimer !== null) { window.clearTimeout(holdTimer); holdTimer = null; }
+        return list;
+    }
+
+    function sendHeldLoads(list) {
+        list.forEach(function (held) {
+            if (held.aborted) { return; }
+            try {
+                held.real = window.widgetsHelper.loadWidgetAjax.apply(held.self, held.args);
+                held.handle.ajaxRequest = (held.real && held.real.ajaxRequest) || held.real || null;
+            } catch (e) {
+                if (window.console) { window.console.error('FeinwerkDashboardSegment widget load failed', e); }
+            }
+        });
+    }
+
+    // The handle stands in for Matomo's request object (Matomo 6 returns {aborted, ajaxRequest, abort}).
+    function holdLoad(self, args) {
+        // Matomo rendered the widget again (a segment picked at the top while it waited): only the newest load counts
+        var key = String(args[0]) + '|' + String((args[1] && args[1].dsSegId) || '');
+        heldLoads.forEach(function (earlier) {
+            if (earlier.key === key) { earlier.aborted = true; earlier.handle.aborted = true; }
+        });
+        var held = { self: self, args: args, key: key, real: null, aborted: false };
+        held.handle = {
+            aborted: false,
+            ajaxRequest: null,
+            abort: function () {
+                held.aborted = true;
+                this.aborted = true;
+                if (held.real && typeof held.real.abort === 'function') { held.real.abort(); }
+            }
+        };
+        heldLoads.push(held);
+        if (holdTimer === null) {
+            holdTimer = window.setTimeout(function () {
+                holdTimer = null;
+                markSettingsKnown(); // give up waiting: the widgets load as they are
+                sendHeldLoads(takeHeldLoads());
+            }, 10000);
+        }
+        return held.handle;
+    }
+
     FeinwerkDashboardSegment.installWrapper = function () {
         installNoSegmentDefault();
         if (this.wrapped || !window.widgetsHelper || typeof window.widgetsHelper.loadWidgetAjax !== 'function') {
@@ -253,6 +333,9 @@
             // The dashboard has its layout and loads its widgets: a global segment change waiting for it runs now.
             // Dashboard.Dashboard.mounted normally started it already; this covers a mounted event we did not see.
             markDashboardRendered();
+            if (!settingsKnown()) {
+                return holdLoad(this, [widgetUniqueId, widgetParameters, onLoaded, onError]);
+            }
             if (globalSegmentChangeAhead()) {
                 // That change reloads the whole dashboard right away and Matomo aborts this request then, but the
                 // server would still compute it. Not sending it halves the widget requests on entering the dashboard.
@@ -409,6 +492,32 @@
         return { drive: false, value: '' };
     };
 
+    // The segment syncGlobalSegmentForDashboard() would put at the top now, or null when it changes nothing.
+    FeinwerkDashboardSegment.globalSegmentTarget = function () {
+        var desired = this.desiredGlobalForSettings();
+        var current = readGlobalSegment();
+        if (desired.drive) { return current === desired.value ? null : desired.value; }
+        if (this.appliedSegment === null) { return null; }
+        var target = this.baselineSegment || '';
+        return current === target ? null : target;
+    };
+
+    // The settings of the dashboard just entered are known: the global segment follows them, then the widget loads
+    // that waited go out, or are dropped where the new segment at the top makes Matomo reload every widget anyway.
+    // Without waiting loads the earlier way stays: `reloadRendered` reloads what was rendered before.
+    function settleAfterSettings(reloadRendered) {
+        var target = FeinwerkDashboardSegment.globalSegmentTarget();
+        var reloads = target !== null && hashSegmentChangeReloads(target);
+        markSettingsKnown();
+        var held = takeHeldLoads();
+        var changed = FeinwerkDashboardSegment.syncGlobalSegmentForDashboard();
+        if (held.length) {
+            if (!(changed && reloads)) { sendHeldLoads(held); }
+            return;
+        }
+        if (!changed) { reloadRendered(); }
+    }
+
     // Apply the active dashboard's default to the global segment. Returns true if it changed the
     // global segment (which reloads the widgets, so the caller must NOT also reload them).
     FeinwerkDashboardSegment.syncGlobalSegmentForDashboard = function () {
@@ -417,8 +526,11 @@
         if (!desired.drive) {
             return this.restoreBaselineSegment(); // no default here -> restore the user's baseline
         }
-        if (this.baselineSegment === null) { this.baselineSegment = current; } // capture once
+        // the user's own segment, taken on every entry while no default drives the top (code review 2026-11-29: a
+        // segment picked by hand between two defaulted dashboards is the one to come back to)
+        if (this.appliedSegment === null || this.baselineSegment === null) { this.baselineSegment = current; }
         this.appliedSegment = desired.value;
+        rememberDriveState();
         if (current === desired.value) { cancelPendingGlobalSegment(); return false; } // already correct -> no reload
         return applyGlobalSegment(desired.value);
     };
@@ -434,12 +546,55 @@
         var target = this.baselineSegment || '';
         if (readGlobalSegment() === target) {
             this.appliedSegment = null;
+            rememberDriveState();
             cancelPendingGlobalSegment();
             return false;
         }
         return applyGlobalSegment(target, function () {
-            if (self.appliedSegment === owed) { self.appliedSegment = null; } // unless a newer default took over
+            if (self.appliedSegment === owed) { self.appliedSegment = null; rememberDriveState(); } // unless a newer default took over
         });
+    };
+
+    // What the plugin drives at the top and the segment to come back to, kept per browser tab (sessionStorage): a
+    // reload of a dashboard with a default, or a bookmark of it, would otherwise take the default for the user's own
+    // segment (code review 2026-11-29). Read once at start; without sessionStorage it lives in memory only.
+    var DRIVE_STATE = 'fwdsDriveState';
+
+    function rememberDriveState() {
+        try {
+            var self = FeinwerkDashboardSegment;
+            if (self.appliedSegment === null) {
+                window.sessionStorage.removeItem(DRIVE_STATE);
+            } else {
+                window.sessionStorage.setItem(DRIVE_STATE, JSON.stringify({
+                    login: (window.piwik && window.piwik.userLogin) || '',
+                    baseline: self.baselineSegment,
+                    applied: self.appliedSegment
+                }));
+            }
+        } catch (e) {
+            // in memory only
+        }
+    }
+
+    // The kept state counts only where the page shows at the top the segment it says the plugin set: a reload or a
+    // bookmark of that dashboard, or a link that kept the segment. A page with another segment (a bookmark, a typed
+    // address) keeps its own, and another user in the same tab starts fresh (UI and code review 2026-11-30).
+    FeinwerkDashboardSegment.loadDriveState = function () {
+        try {
+            var state = JSON.parse(window.sessionStorage.getItem(DRIVE_STATE) || 'null');
+            var user = (window.piwik && window.piwik.userLogin) || '';
+            if (state && typeof state.applied === 'string' && (state.baseline === null || typeof state.baseline === 'string')
+                && state.login === user && readGlobalSegment() === state.applied
+            ) {
+                this.appliedSegment = state.applied;
+                this.baselineSegment = state.baseline;
+            } else if (state) {
+                window.sessionStorage.removeItem(DRIVE_STATE);
+            }
+        } catch (e) {
+            // nothing kept
+        }
     };
 
     // ---- settings + segment list fetch ------------------------------------------------------
@@ -845,13 +1000,20 @@
     var leavingPage = false;
     var leavingWatched = false;
 
-    function forgetNewSegmentNote() {
-        try { window.sessionStorage.removeItem(NEW_SEGMENT_NOTE); } catch (e) { /* nothing to forget */ }
+    // `at`: only the note written at that time (a later "New segment" writes its own)
+    function forgetNewSegmentNote(at) {
+        try {
+            if (at !== undefined) {
+                var note = JSON.parse(window.sessionStorage.getItem(NEW_SEGMENT_NOTE) || 'null');
+                if (!note || note.at !== at) { return; }
+            }
+            window.sessionStorage.removeItem(NEW_SEGMENT_NOTE);
+        } catch (e) { /* nothing to forget */ }
     }
 
     // The editor closed without a save (its close button, Escape, a click outside), or never opened: the note goes, so
     // a segment saved later through Matomo's own editor is not handed to the widget (quick UI review 2026-11-24, F2).
-    function watchNewSegmentEditor() {
+    function watchNewSegmentEditor(noteAt) {
         if (!leavingWatched && typeof window.addEventListener === 'function') {
             leavingWatched = true;
             window.addEventListener('beforeunload', function () { leavingPage = true; });
@@ -864,29 +1026,32 @@
             var waited = Date.now() - started;
             if ((seen && !open) || (!seen && waited > 10000) || waited > 15 * 60 * 1000) {
                 window.clearInterval(timer);
-                window.setTimeout(function () { if (!leavingPage) { forgetNewSegmentNote(); } }, 1500);
+                window.setTimeout(function () { if (!leavingPage) { forgetNewSegmentNote(noteAt); } }, 1500);
             }
         }, 400);
     }
 
     FeinwerkDashboardSegment.startNewSegmentFor = function (target) {
-        rememberNewSegmentFor(target);
-        watchNewSegmentEditor();
+        watchNewSegmentEditor(rememberNewSegmentFor(target));
     };
 
+    // Returns the note's time, which identifies it.
     function rememberNewSegmentFor(target) {
+        var at = Date.now();
         try {
             window.sessionStorage.setItem(NEW_SEGMENT_NOTE, JSON.stringify({
                 idSite: String(currentIdSite()),
                 idDashboard: String(currentDashboardId()),
                 target: target,
                 before: readGlobalSegment(),
-                baseline: FeinwerkDashboardSegment.baselineSegment,
-                at: Date.now()
+                // the segment to come back to while a default drives the top, else none
+                baseline: FeinwerkDashboardSegment.appliedSegment !== null ? FeinwerkDashboardSegment.baselineSegment : null,
+                at: at
             }));
         } catch (e) {
             // without sessionStorage "New segment" only opens Matomo's editor, as before
         }
+        return at;
     }
 
     function takeNewSegmentNote() {
@@ -928,7 +1093,7 @@
             var save = note.target === 'default' ? self.saveDefault(definition) : self.saveWidget(note.target, definition);
             save.then(function (saved) {
                 if (saved) {
-                    var name = self.segmentName(definition);
+                    var name = htmlText(self.segmentName(definition));
                     notify(note.target === 'default'
                         ? _pk_translate('FeinwerkDashboardSegment_NewSegmentIsDefault', [name])
                         : _pk_translate('FeinwerkDashboardSegment_NewSegmentForWidget', [name]), 'success');
@@ -937,14 +1102,14 @@
                         window.setTimeout(function () { $w[0].scrollIntoView({ block: 'nearest' }); }, 1500);
                     }
                 }
-                if (saved && note.target !== 'default' && !self.settings.defaultAction) {
-                    // no default drives the top: back to what was there before the editor (the restore of the entry
-                    // that follows does it, as when leaving a dashboard with a default)
+                if (saved) {
+                    // As if the editor had not changed the top: the plugin now drives the new segment (a widget's: only
+                    // until the restore of this entry puts the top back), and the user's own segment from before the
+                    // editor is the one to come back to (code review 2026-11-29: without an earlier default the note
+                    // has no baseline, then the segment at the top before the editor is the user's).
                     self.appliedSegment = note.segment;
-                    self.baselineSegment = note.before;
-                } else if (saved && note.baseline !== null && note.baseline !== undefined) {
-                    // as if the editor had not changed the top: the user's own segment from before stays theirs
-                    self.baselineSegment = note.baseline;
+                    self.baselineSegment = (note.baseline !== null && note.baseline !== undefined) ? note.baseline : note.before;
+                    rememberDriveState();
                 }
                 done();
             });
@@ -986,7 +1151,7 @@
                 try { $copy.dashboardWidget('setParameters', { dsSegId: id }); } catch (e) { /* saved with the next change */ }
             }, 800);
             if ($copy[0] && typeof $copy[0].scrollIntoView === 'function') { $copy[0].scrollIntoView({ block: 'nearest' }); }
-            notify(_pk_translate('FeinwerkDashboardSegment_CopyAdded', [segment === NONE ? _pk_translate('FeinwerkDashboardSegment_NoSegment') : self.segmentName(segment)]), 'success');
+            notify(_pk_translate('FeinwerkDashboardSegment_CopyAdded', [htmlText(segment === NONE ? _pk_translate('FeinwerkDashboardSegment_NoSegment') : self.segmentName(segment))]), 'success');
             return true;
         });
     };
@@ -1310,7 +1475,9 @@
         if (isReadOnlyDashboard()) { return; }
 
         var $ctrl = window.$('<div id="dashboardSegmentDefault" class="dashboardSegmentDefault piwikSelector borderedControl piwikTopControl"></div>');
-        var $value = window.$('<a href="javascript:;" role="button" class="title dashboardSegmentDefaultValue"></a>')
+        // tabindex 4 like Matomo's own top controls (website, date, segment, Manage Dashboard), so Tab reaches it among
+        // them and not only after the whole menu (tabindex 5)
+        var $value = window.$('<a href="javascript:;" role="button" tabindex="4" class="title dashboardSegmentDefaultValue"></a>')
             .attr('aria-haspopup', 'listbox')
             .attr('aria-expanded', 'false');
         $value.append(window.$('<span class="icon icon-segment icon-fixed dashboardSegmentDefaultIcon" aria-hidden="true"></span>'));
@@ -1413,10 +1580,9 @@
     function applyAfterFetch() {
         if (isReadOnlyDashboard()) {
             // Subscribed dashboards also drive the global segment from their synced default.
-            if (!FeinwerkDashboardSegment.syncGlobalSegmentForDashboard()
-                && FeinwerkDashboardSegment.hasAnySettings()) {
-                FeinwerkDashboardSegment.reloadAllWidgets();
-            }
+            settleAfterSettings(function () {
+                if (FeinwerkDashboardSegment.hasAnySettings()) { FeinwerkDashboardSegment.reloadAllWidgets(); }
+            });
             return;
         }
         // a segment just made with "New segment" goes to its widget or the default first (B1)
@@ -1428,15 +1594,14 @@
             // Drive Matomo's global segment from the dashboard default so reactive widgets honour it.
             // If that navigates, it reloads every widget itself; only fall back to our per-widget reload
             // when we did NOT navigate.
-            if (!FeinwerkDashboardSegment.syncGlobalSegmentForDashboard()) {
-                FeinwerkDashboardSegment.applyToRendered();
-            }
+            settleAfterSettings(function () { FeinwerkDashboardSegment.applyToRendered(); });
         });
     }
 
     // Entry point for (re)entering a dashboard.
     function enterDashboard() {
         FeinwerkDashboardSegment.installWrapper();
+        forgetSettingsKnown(); // the widgets of the dashboard just entered wait for its settings
         if (currentDashboardId() === null) {
             settingsRead++; // an answer still on its way belongs to the dashboard the user left
             FeinwerkDashboardSegment.restoreBaselineSegment(); // left all dashboards -> restore the user's segment
@@ -1506,7 +1671,12 @@
                 var changed = JSON.stringify(FeinwerkDashboardSegment.settings) !== before;
                 // Widgets created before the answer loaded with the old overrides, later ones use the new.
                 var rendered = dashboardRendered();
-                if (!FeinwerkDashboardSegment.syncGlobalSegmentForDashboard() && changed && rendered) {
+                if (!settingsKnown()) {
+                    // this read replaced the first one of the entry: widget loads still wait for it (code review)
+                    settleAfterSettings(function () {
+                        if (changed && rendered) { FeinwerkDashboardSegment.reloadAllWidgets(); }
+                    });
+                } else if (!FeinwerkDashboardSegment.syncGlobalSegmentForDashboard() && changed && rendered) {
                     FeinwerkDashboardSegment.reloadAllWidgets();
                 }
                 if (changed) {
@@ -1518,6 +1688,7 @@
         };
         window.$(document).on('fwsh:synced', function (e, idDashboard) { FeinwerkDashboardSegment.onSynced(idDashboard); });
 
+        FeinwerkDashboardSegment.loadDriveState(); // what this tab drove before a reload
         enterDashboard();
 
         var lastContext = currentIdSite() + '|' + currentDashboardId();
@@ -1525,6 +1696,7 @@
             var ctx = currentIdSite() + '|' + currentDashboardId();
             if (ctx === lastContext) { return; }
             lastContext = ctx;
+            closeActiveMenu(false); // a menu of the dashboard just left would save to the new one
             forgetRenderedDashboard(); // another dashboard (or site) is loading now
             FeinwerkDashboardSegment.segments = null;
             window.$('#dashboardSegmentDefault').remove();

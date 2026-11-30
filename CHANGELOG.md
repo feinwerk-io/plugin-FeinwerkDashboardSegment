@@ -1,5 +1,26 @@
 # Changelog
 
+## 5.4.1
+
+- The "Dashboard segment" button is reached with the Tab key among Matomo's own controls at the top. Its label also
+  shortens correctly once Matomo shows its "Manage Dashboard" button after the dashboard has loaded.
+- Fixed: leaving a dashboard with a default segment did not always bring back the segment you had before: after
+  reloading the dashboard, after picking a segment by hand between two such dashboards, or after creating the default
+  with "New segment". Now it does. A page you open with its own segment (a bookmark, a typed address) keeps it.
+- Fixed: on a dashboard with a default segment, a segment you pick at the top now applies to all widgets; report tables
+  kept the default before. A widget's own segment still applies.
+- Fixed: a menu left open while switching to another dashboard could save its choice to the new dashboard; it now
+  closes.
+- API: an empty or missing `segment`, `period` or `date` removes the setting, as documented (Matomo refused empty values
+  before). A segment sent URL-encoded as a whole is stored like any other. A date or period Matomo cannot show, a widget
+  id longer than 255 characters and the reserved id `__dashboard_default__` answer with HTTP 400, and date errors name
+  the allowed forms.
+- Fixed: on a slow server a dashboard with a default segment could load every widget twice, first without the default
+  segment. The widgets now wait until the dashboard's settings are known and load once.
+- Fixed: segment names with special characters such as ">" or "&" showed as "&gt;" or "&amp;" in the plugin's menus, in
+  the bar under a widget's title and on the "Dashboard segment" button.
+- Feinwerk Connector installer: screen readers hear that the connector is being installed or activated after the click.
+
 ## 5.4.0
 
 - Fixed: a widget set to "No segment (all data)" showed the segment of the dashboard (its default segment, or the one
