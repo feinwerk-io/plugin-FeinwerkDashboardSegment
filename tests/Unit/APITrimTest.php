@@ -61,6 +61,10 @@ class APITrimTest extends TestCase
             {
                 return 'alice';
             }
+            // Matomo's own period check needs its container; the integration tests cover it.
+            protected function assertMatomoCanShow(string $period, string $date): void
+            {
+            }
         };
     }
 

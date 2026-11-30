@@ -138,7 +138,8 @@ class Controller extends \Piwik\Plugin\Controller
         foreach ($segments as $segment) {
             $result[] = array(
                 'definition' => $segment['definition'],
-                'name'       => $segment['name'],
+                // Matomo stores the name HTML-escaped ("Visits &gt;10"); the menus set it as text, so it goes out decoded
+                'name'       => Common::unsanitizeInputValue((string) $segment['name']),
             );
         }
 

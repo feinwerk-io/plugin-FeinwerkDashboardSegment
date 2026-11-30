@@ -50,9 +50,17 @@ class APIValidationTest extends TestCase
             }
         };
         $this->api = new class ($this->dao) extends API {
+            /** @var string|null what Matomo says about the period, null when it can show it */
+            public $matomoRefuses = null;
             protected function checkAndGetLogin(int $idSite): string
             {
                 return 'alice';
+            }
+            protected function assertMatomoCanShow(string $period, string $date): void
+            {
+                if ($this->matomoRefuses !== null) {
+                    throw new \Piwik\Plugins\FeinwerkDashboardSegment\Exception\InvalidRequestException($this->matomoRefuses);
+                }
             }
         };
     }
@@ -129,6 +137,77 @@ class APIValidationTest extends TestCase
             }
         }
         $this->assertSame(array(), $this->dao->calls);
+    }
+
+    public function test_a_date_error_names_the_allowed_forms(): void
+    {
+        foreach (array(array('day', 'last7', 'today, yesterday or YYYY-MM-DD'), array('range', 'today', 'lastN, previousN')) as $case) {
+            try {
+                $this->api->setWidgetPeriod(5, 1, 'widgetA', $case[0], $case[1]);
+                $this->fail('expected HTTP 400');
+            } catch (InvalidRequestException $e) {
+                $this->assertStringContainsString($case[2], $e->getMessage());
+            }
+        }
+    }
+
+    public function test_a_period_matomo_cannot_show_answers_400_and_stores_nothing(): void
+    {
+        $this->api->matomoRefuses = 'Matomo cannot show period day with date 1985-01-01: before 1991';
+        try {
+            $this->api->setWidgetPeriod(5, 1, 'widgetA', 'day', '1985-01-01');
+            $this->fail('expected HTTP 400');
+        } catch (InvalidRequestException $e) {
+            $this->assertSame(400, $e->getCode());
+        }
+        $this->assertSame(array(), $this->dao->calls);
+    }
+
+    public function test_a_reserved_or_too_long_widget_id_answers_400(): void
+    {
+        foreach (array('__dashboard_default__', str_repeat('w', 256)) as $id) {
+            foreach (array(
+                function () use ($id) {
+                    $this->api->setWidgetSegment(5, 1, $id, 'referrerType==search');
+                },
+                function () use ($id) {
+                    $this->api->setWidgetPeriod(5, 1, $id, 'day', 'today');
+                },
+            ) as $call) {
+                try {
+                    $call();
+                    $this->fail('expected HTTP 400 for ' . substr($id, 0, 30));
+                } catch (InvalidRequestException $e) {
+                    $this->assertSame(400, $e->getCode());
+                }
+            }
+        }
+        $this->api->setWidgetSegment(5, 1, str_repeat('w', 255), 'referrerType==search');
+        $this->assertCount(1, $this->dao->calls, '255 characters are fine');
+        $this->api->setWidgetSegment(5, 1, str_repeat('ü', 255), 'referrerType==search');
+        $this->assertCount(2, $this->dao->calls, '255 characters count as characters, not bytes');
+    }
+
+    /** @return array<string,array{0:string,1:string}> */
+    public static function segmentForms(): array
+    {
+        return array(
+            'decoded'                  => array('deviceType==smartphone', 'deviceType==smartphone'),
+            'whole definition encoded' => array('deviceType%3D%3Dsmartphone', 'deviceType==smartphone'),
+            'encoded value stays'      => array('pageUrl=@%2Fshop', 'pageUrl=@%2Fshop'),
+            'whole encoded, value too' => array('pageUrl%3D%40%252Fshop', 'pageUrl=@%2Fshop'),
+            'does not contain'         => array('pageTitle!@spam%20bot', 'pageTitle!@spam%20bot'),
+            'two conditions encoded'   => array('visitCount%3E2%3BdeviceType%3D%3Dsmartphone', 'visitCount>2;deviceType==smartphone'),
+            'no segment'               => array('__none__', '__none__'),
+        );
+    }
+
+    /** @dataProvider segmentForms */
+    public function test_a_segment_is_stored_as_matomo_stores_definitions(string $sent, string $stored): void
+    {
+        $this->api->setWidgetSegment(5, 1, 'widgetA', $sent);
+
+        $this->assertSame(array(array('setSegment', 'widgetA', $stored)), $this->dao->calls);
     }
 
     public function test_the_exceptions_carry_their_http_code_for_matomo(): void

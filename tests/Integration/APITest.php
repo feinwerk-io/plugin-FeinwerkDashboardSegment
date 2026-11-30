@@ -12,6 +12,7 @@ namespace Piwik\Plugins\FeinwerkDashboardSegment\tests\Integration;
 use Piwik\API\Request;
 use Piwik\Plugins\FeinwerkDashboardSegment\API;
 use Piwik\Plugins\FeinwerkDashboardSegment\Dao\WidgetSettings;
+use Piwik\Plugins\FeinwerkDashboardSegment\Exception\InvalidRequestException;
 use Piwik\Tests\Framework\Mock\FakeAccess;
 use Piwik\Tests\Framework\TestCase\IntegrationTestCase;
 
@@ -141,6 +142,43 @@ class APITest extends IntegrationTestCase
         ));
         $this->assertSame($id, $again);
         $this->assertSame(array('default' => null, 'widgets' => array()), $this->api->getWidgetSettings($again, 1));
+    }
+
+    /**
+     * Through Matomo's API, as an HTTP or MCP client calls it: an empty or missing value clears (Matomo refuses an empty
+     * value for a parameter without a default), a date Matomo cannot show answers 400.
+     */
+    public function test_clearing_through_matomos_api(): void
+    {
+        $this->api->setWidgetSegment(5, 1, 'widgetA', 'referrerType==search');
+        $this->api->setWidgetPeriod(5, 1, 'widgetA', 'range', 'last30');
+        $this->api->setDashboardDefaultSegment(5, 1, 'browserCode==ff');
+
+        Request::processRequest('FeinwerkDashboardSegment.setWidgetSegment', array(
+            'idDashboard' => '5', 'idSite' => '1', 'widgetUniqueId' => 'widgetA', 'segment' => '',
+        ));
+        Request::processRequest('FeinwerkDashboardSegment.setWidgetPeriod', array(
+            'idDashboard' => '5', 'idSite' => '1', 'widgetUniqueId' => 'widgetA', 'period' => '', 'date' => '',
+        ));
+        Request::processRequest('FeinwerkDashboardSegment.setDashboardDefaultSegment', array(
+            'idDashboard' => '5', 'idSite' => '1',
+        ));
+
+        $this->assertSame(array('default' => null, 'widgets' => array()), $this->api->getWidgetSettings(5, 1));
+    }
+
+    /** With Matomo's real period check (the unit tests replace it). Request::processRequest rethrows without the code. */
+    public function test_a_date_matomo_cannot_show_answers_400(): void
+    {
+        try {
+            $this->api->setWidgetPeriod(5, 1, 'widgetA', 'day', '1985-01-01');
+            $this->fail('expected HTTP 400');
+        } catch (InvalidRequestException $e) {
+            $this->assertSame(400, $e->getCode());
+            $this->assertStringContainsString('Matomo cannot show period day with date 1985-01-01', $e->getMessage());
+        }
+        $this->api->setWidgetPeriod(5, 1, 'widgetA', 'day', '2026-11-16');
+        $this->assertSame('2026-11-16', $this->api->getWidgetSettings(5, 1)['widgets']['widgetA']['date'], 'a date it can show is stored');
     }
 
     public function provideContainerConfig()

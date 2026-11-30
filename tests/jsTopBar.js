@@ -34,7 +34,13 @@ function layout() {
     return map;
 }
 var bar = { children: children };
+// a MutationObserver that records what it watches and whether the fit drops its own changes (takeRecords)
+var observers = [];
+function FakeObserver(cb) { this.cb = cb; this.options = null; this.taken = 0; observers.push(this); }
+FakeObserver.prototype.observe = function (target, options) { this.options = options; };
+FakeObserver.prototype.takeRecords = function () { this.taken++; return []; };
 global.window = {
+    MutationObserver: FakeObserver,
     innerWidth: 1400,
     getComputedStyle: function () { return { display: 'block' }; },
     setTimeout: function (fn) { fn(); return 0; },
@@ -84,6 +90,18 @@ window.innerWidth = 500; BAR_WIDTH = 1000; fw.fit();
 check(state().indexOf('--') === 0, 'below 600 px nothing changes, got ' + state());
 window.innerWidth = 1400;
 
+// Matomo shows "Manage Dashboard" by a style change after the bar was built (Dashboard.ts renderDashboard): the fit must
+// see style, class and hidden changes, and drop the class changes it makes itself, so that it does not run again on them
+var watching = observers.filter(function (o) { return o.options; });
+check(watching.length >= 1, 'the bar is watched');
+var opts = watching.length ? watching[watching.length - 1].options : {};
+check(opts.attributes === true && ['style', 'class', 'hidden'].every(function (a) { return (opts.attributeFilter || []).indexOf(a) !== -1; }),
+    'style, class and hidden changes count: ' + JSON.stringify(opts));
+check((opts.attributeFilter || []).indexOf('title') === -1, 'not the title (the buttons change it themselves)');
+var takenBefore = watching.length ? watching[watching.length - 1].taken : 0;
+window.fwTopBar.fit();
+check(watching.length && watching[watching.length - 1].taken > takenBefore, 'a fit drops the mutations it caused itself');
+
 // an older copy loaded later leaves the page to the one that runs; a newer one keeps the registrations
 var running = window.fwTopBar;
 delete require.cache[require.resolve('../javascripts/fwtopbar.js')];
@@ -92,7 +110,7 @@ check(window.fwTopBar === running && running.items.length === 3, 'an equal copy 
 running.v = 0;
 delete require.cache[require.resolve('../javascripts/fwtopbar.js')];
 require('../javascripts/fwtopbar.js');
-check(window.fwTopBar.v === 1 && window.fwTopBar.items.length === 3, 'a newer copy keeps the registered buttons');
+check(window.fwTopBar.v >= 2 && window.fwTopBar.items.length === 3, 'a newer copy keeps the registered buttons');
 
 // a failing button never breaks the page
 fw.register({ el: item(50), order: 30, set: function () { throw new Error('broken'); } });

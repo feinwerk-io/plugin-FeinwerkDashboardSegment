@@ -1,5 +1,5 @@
 /*
- * Feinwerk top bar fit, version 1. The same file in Feinwerk Dashboard Segment and Feinwerk Dashboard Sharing (copy it
+ * Feinwerk top bar fit, version 2. The same file in Feinwerk Dashboard Segment and Feinwerk Dashboard Sharing (copy it
  * byte-identical, like the Feinwerk kit files).
  *
  * Peter, 2026-11-24 (P4 B): the labels of these plugins' buttons in Matomo's top bar (website, date, segment) give way
@@ -14,13 +14,14 @@
  */
 (function () {
     'use strict';
-    var VERSION = 1;
+    var VERSION = 2;
     var current = window.fwTopBar;
     if (current && current.v >= VERSION) { return; }
 
     var api = current || { items: [] };
     var timer = null;
     var observed = null;
+    var observer = null;
     var resizing = false;
 
     function bar() {
@@ -76,6 +77,10 @@
         } catch (e) {
             // the buttons keep what they show
         }
+        // version 2: the class changes this fit made are no reason for another fit
+        if (observer && typeof observer.takeRecords === 'function') {
+            try { observer.takeRecords(); } catch (e2) { /* nothing to drop */ }
+        }
     };
 
     api.schedule = function () {
@@ -98,8 +103,13 @@
         var top = bar();
         if (top && observed !== top && typeof window.MutationObserver === 'function') {
             observed = top;
-            new window.MutationObserver(function () { (window.fwTopBar || api).schedule(); })
-                .observe(top, { childList: true, subtree: true, characterData: true });
+            // version 2: also a control shown or hidden by its style or class (Matomo shows Manage Dashboard so, after
+            // the dashboard has loaded); not the title, which the buttons change themselves
+            observer = new window.MutationObserver(function () { (window.fwTopBar || api).schedule(); });
+            observer.observe(top, {
+                childList: true, subtree: true, characterData: true,
+                attributes: true, attributeFilter: ['style', 'class', 'hidden'],
+            });
         }
     };
 
