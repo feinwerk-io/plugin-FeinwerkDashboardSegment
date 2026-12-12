@@ -139,7 +139,7 @@ check(byDefault.segment === PAGE_SEGMENT && !('fwdsNoSegment' in byDefault), 'a 
 check(!load('all').segment, 'a widget set to "all data" stays without a segment under a default "all data"');
 
 // 3b. a dashboard default "set" while the user picked another segment at the top during the visit: the picked one wins
-//     for widgets without an override (code review 2026-11-29); a widget's own segment still applies
+//     for widgets without an override; a widget's own segment still applies
 DS.settings = { widgets: { own: { segment: { action: 'set', segment: 'browserCode==ff' } } }, defaultAction: { action: 'set', segment: 'visitorType==new' } };
 var picked = load('other');
 check(picked.segment === PAGE_SEGMENT, 'a segment picked at the top wins over the default, got ' + JSON.stringify(segmentOf(picked)));

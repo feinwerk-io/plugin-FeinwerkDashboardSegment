@@ -186,11 +186,10 @@ if (removed.indexOf('.dashboardSegmentButton, .dashboardPeriodButton') === -1 ||
     throw new Error('read-only change must remove pickers and default control: ' + removed.join('|'));
 }
 window.FeinwerkDashboardSharing = { readOnly: false };
-handlers[0](); // true -> false: genuine transition must rebuild
-if (reloads.length !== 1 || reloads[0][0] !== 'loadDashboard') { throw new Error('true->false must reload the dashboard once: ' + JSON.stringify(reloads)); }
-reloads.length = 0;
-handlers[0](); // false -> false (normal open): must NOT reload
-if (reloads.length !== 0) { throw new Error('false->false must not reload the dashboard'); }
+postPiwikEvent('Dashboard.Dashboard.mounted'); // the dashboard has rendered
+handlers[0](); // true -> false: the buttons come back in place (tests/jsPageChange.js), the dashboard is not loaded again
+handlers[0](); // false -> false (normal open): nothing to do
+if (reloads.length !== 0) { throw new Error('a read-only change must not reload the dashboard: ' + JSON.stringify(reloads)); }
 delete window.broadcast;
 window.$ = origQ;
 delete window.FeinwerkDashboardSharing;

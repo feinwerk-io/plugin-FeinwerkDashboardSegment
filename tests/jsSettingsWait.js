@@ -1,6 +1,6 @@
 /**
- * Widget loads wait for the dashboard's settings (run: `node tests/jsSettingsWait.js` from the plugin dir). Peter,
- * 2026-11-29: on a slow server the plugin's settings answer came after Matomo started the widgets, and every widget
+ * Widget loads wait for the dashboard's settings (run: `node tests/jsSettingsWait.js` from the plugin dir).
+ * On a slow server the plugin's settings answer came after Matomo started the widgets, and every widget
  * loaded once without the dashboard's default and once more with it. A widget load that comes before the settings of
  * the dashboard just entered waits; then it goes out once with its override, or is dropped where the default changes
  * the segment at the top (Matomo reloads every widget for that).
@@ -72,7 +72,13 @@ global._pk_translate = function (k) { return k; };
 window.setTimeout = function (fn, ms) { return setTimeout(fn, ms || 0); };
 window.clearTimeout = function (t) { return clearTimeout(t); };
 window.MutationObserver = function () { return { observe: function () {} }; };
-global.document = { createTextNode: function () { return {}; }, getElementById: function () { return {}; } };
+var onPage = [];             // the widget elements on the page
+function el(id) { return { getAttribute: function (n) { return n === 'widgetId' ? id : null; } }; }
+global.document = {
+    createTextNode: function () { return {}; }, getElementById: function () { return {}; },
+    querySelectorAll: function (sel) { return sel === '[widgetId]' ? onPage : []; },
+    documentElement: { contains: function (e) { return onPage.indexOf(e) !== -1; } },
+};
 
 require('../javascripts/dashboardSegment.js');
 var DS = window.FeinwerkDashboardSegment;
@@ -151,7 +157,7 @@ Promise.resolve()
         check(hashCalls[hashCalls.length - 1] === '', 'the earlier segment comes back at the top, got ' + JSON.stringify(hashCalls));
         check(sent.length === 0, 'no load with the old segment, got ' + JSON.stringify(sent));
     })
-    // 5. switching dashboards while loads wait: the loads of the dashboard left never go out (code review 2026-11-30)
+    // 5. switching dashboards while loads wait: the loads of the dashboard left never go out
     .then(function () { return enter('7'); })
     .then(function () {
         sent = [];
@@ -165,15 +171,17 @@ Promise.resolve()
     .then(function () {
         check(sent.length === 1 && sent[0][0] === 'w0', 'only the new dashboard\'s load goes out, got ' + JSON.stringify(sent));
     })
-    // 6. Matomo renders a waiting widget again: only its newest load goes out
+    // 6. Matomo renders the dashboard again while a widget waits: only the new widget's load goes out
     .then(function () { return enter('7'); })
     .then(function () {
         sent = [];
-        load(1); load(1);
+        onPage = [el('w0')]; load(1);
+        onPage = [el('w0')]; load(1);             // a new element, the first one has left the page
         return releaseSettings();
     })
     .then(function () {
         check(sent.length === 1, 'a widget rendered twice while waiting loads once, got ' + JSON.stringify(sent));
+        onPage = [];
     })
     // 7. Feinwerk Dashboard Sharing re-reads the settings during the first read: the waiting loads go out with it
     .then(function () { return enter('9'); })

@@ -1,5 +1,20 @@
 # Changelog
 
+## 6.1.2
+
+- Fixed: after a click on a dashboard in the menu its widgets could stay empty for 10 seconds and then load without the
+  dashboard's default segment. They now load right away, with the default segment and their own settings.
+- Fixed: a widget no longer stays empty when a request gets lost on the way (an interrupted connection, a blocked
+  request). It loads after a few seconds at most.
+- Fixed: a segment or time range picked right before leaving a dashboard is now stored. If the connection is lost while
+  saving, a message says so.
+- Fixed: a segment you pick at the top while a dashboard is still loading stands, also on a dashboard with a default
+  segment.
+- Fixed: going from a shared copy to a dashboard of your own could load its widgets twice or even show them twice.
+- Fixed: together with some other plugins, a click on a report could lead back to the dashboard just left when that had
+  a default segment.
+- Opening a dashboard sends one request for the list of segments instead of one per widget.
+
 ## 6.1.1
 
 - The "Dashboard segment" button is reached with the Tab key among Matomo's own controls at the top. Its label also
