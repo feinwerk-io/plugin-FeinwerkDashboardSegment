@@ -120,7 +120,7 @@
     border-color: #4a90d9;
     .fwdsInDarkMode({
         color: #d6e8fb;
-        background: ~"color-mix(in srgb, #4a90d9 24%, transparent)";
+        background: rgba(74, 144, 217, 0.24);
         border-color: #4a90d9;
     });
 }
@@ -144,7 +144,7 @@
     border-color: #dba62b;
     .fwdsInDarkMode({
         color: #f3d690;
-        background: ~"color-mix(in srgb, #dba62b 26%, transparent)";
+        background: rgba(219, 166, 43, 0.26);
         border-color: #dba62b;
     });
 }
@@ -226,6 +226,7 @@
         font-size: 13px;
         color: ~"var(--theme-color-text-lighter, #646464)";
     }
+    .dsBackToDefault,
     .dsNewSegment,
     .dsAddCopy {
         flex: none;
@@ -235,10 +236,12 @@
         font-size: 12px;
 
         .icon-add,
-        .icon-plus-square { font-size: 11px; }
+        .icon-replay,
+        .icon-content-copy { font-size: 11px; }
     }
     .dsNewSegment + .dsAddCopy { border-top: 0; padding-top: 2px; }
-    // the copy's menu says what it is for
+    .dsMenuHeading + .dsBackToDefault { border-top: 0; padding: 4px 12px 2px; }
+    // the copy's menu says what it is for, the default's which other segment shows at the top
     .dsMenuHeading {
         flex: none;
         padding: 8px 12px 0;
@@ -258,13 +261,41 @@
     cursor: pointer;
 
     .dsCheck { flex: none; width: 1em; visibility: hidden; }
-    .dsItemLabel { min-width: 0; overflow-wrap: anywhere; }
+    .dsItemLabel { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+    // "Add a copy with this segment": shows while the mouse is on the row, on touch screens always
+    .dsRowAction {
+        flex: none;
+        align-self: center;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 24px;
+        min-height: 24px;
+        margin: -6px -6px -6px 0;
+        border-radius: 3px;
+        font-size: 12px;
+        line-height: 1;
+        opacity: 0;
+        color: ~"var(--theme-color-text-lighter, #646464)";
+
+        &:hover {
+            color: ~"var(--theme-color-text, #212121)";
+            background: rgba(128, 128, 128, 0.25);
+        }
+        // a finger needs more room: the rest of the row picks the segment
+        @media (hover: none) {
+            opacity: 1;
+            min-width: 40px;
+            min-height: 40px;
+            margin: -8px -12px -8px 0;
+        }
+    }
+    &:hover .dsRowAction { opacity: 1; }
 
     &:hover,
     &:focus {
         outline: none;
-        background: rgba(128, 128, 128, 0.18); // browsers without color-mix()
-        background: ~"color-mix(in srgb, var(--theme-color-text, #212121) 9%, transparent)";
+        background: rgba(128, 128, 128, 0.18); // shows on the light and on the dark menu
     }
     &:focus-visible { box-shadow: inset 0 0 0 2px ~"var(--theme-color-focus-ring, #0969da)"; }
     &.active { font-weight: bold; }
@@ -325,10 +356,10 @@
         white-space: nowrap;
     }
 
-    // The short label ("Default:") stands in for the full one where the full one would cost the top bar a row, and on
-    // phones; screen readers read the full one. Without a default the button says "No default" on its own then.
-    .dsLabelShort { display: none; }
-    &.dashboardSegmentDefault--short .dsLabelFull {
+    // Three sizes of the text, the next one only where the bar would need another row otherwise (javascripts/fwtopbar.js):
+    // "Default segment: <name>", "Default: <name>" (also on phones), "Default" alone. What is hidden stays for screen
+    // readers. Without a default the button says "No default segment" in every size.
+    .fwdsVisuallyHidden() {
         position: absolute;
         width: 1px;
         height: 1px;
@@ -339,37 +370,35 @@
         white-space: nowrap;
         border: 0;
     }
-    &.dashboardSegmentDefault--short .dsLabelShort { display: inline; white-space: pre; }
-    &.dashboardSegmentDefault--short:not(.dashboardSegmentDefault--set) .dsLabelShort { display: none; }
-    @media (max-width: 600px) {
-        .dsLabelFull {
-            position: absolute;
-            width: 1px;
-            height: 1px;
-            margin: -1px;
-            padding: 0;
-            overflow: hidden;
-            clip: rect(0, 0, 0, 0);
-            white-space: nowrap;
-            border: 0;
-        }
+    .dsLabelShort,
+    .dsLabelBare { display: none; }
+    .fwdsShortLabel() {
+        .dsLabelFull { .fwdsVisuallyHidden(); }
         .dsLabelShort { display: inline; white-space: pre; }
-        &:not(.dashboardSegmentDefault--set) .dsLabelShort { display: none; }
     }
-
-    // Where even the short label would cost the top bar a row, only icon and name show; screen readers still read
-    // the full label
-    &.dashboardSegmentDefault--compact .dashboardSegmentDefaultLabel {
-        position: absolute;
-        width: 1px;
-        height: 1px;
-        margin: -1px;
-        padding: 0;
-        overflow: hidden;
-        clip: rect(0, 0, 0, 0);
-        white-space: nowrap;
-        border: 0;
+    &.dashboardSegmentDefault--short { .fwdsShortLabel(); }
+    @media (max-width: 600px) { .fwdsShortLabel(); }
+    // the smallest size: Matomo's segment selector next to it shows the name of the default already; where it shows
+    // another segment, the short label stays and the name is cut earlier
+    &.dashboardSegmentDefault--compact {
+        .fwdsShortLabel();
+        .dashboardSegmentDefaultName { max-width: 7em; }
     }
+    &:not(.dashboardSegmentDefault--set) {
+        .dsLabelFull,
+        .dsLabelShort { display: none; }
+        .dashboardSegmentDefaultName { max-width: 16em; }
+    }
+    .fwdsBareLabel() {
+        .dsLabelFull { .fwdsVisuallyHidden(); }
+        .dsLabelShort { display: none; }
+        .dsLabelBare { display: inline; }
+        .dashboardSegmentDefaultName { .fwdsVisuallyHidden(); max-width: 1px; }
+    }
+    &.dashboardSegmentDefault--compact.dashboardSegmentDefault--atTop { .fwdsBareLabel(); }
+    &.dashboardSegmentDefault--compact:not(.dashboardSegmentDefault--set) { .fwdsBareLabel(); }
+    &.dashboardSegmentDefault--bare { .fwdsBareLabel(); }
+    &.dashboardSegmentDefault--set .dsLabelBare { font-weight: bold; }
 
     &.dashboardSegmentDefault--set .dashboardSegmentDefaultName {
         font-weight: bold;

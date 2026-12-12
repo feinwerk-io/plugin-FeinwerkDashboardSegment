@@ -128,6 +128,10 @@ class FeinwerkDashboardSegment extends Plugin
         $keys[] = 'FeinwerkDashboardSegment_NoSavedSegments';
         $keys[] = 'FeinwerkDashboardSegment_DashboardSegmentButtonShort';
         $keys[] = 'FeinwerkDashboardSegment_AddCopyWithSegment';
+        $keys[] = 'FeinwerkDashboardSegment_CopyWithThisSegment';
+        $keys[] = 'FeinwerkDashboardSegment_SegmentAtTop';
+        $keys[] = 'FeinwerkDashboardSegment_BackToDefault';
+        $keys[] = 'SegmentEditor_DefaultAllVisits';
         $keys[] = 'FeinwerkDashboardSegment_SegmentForCopy';
         $keys[] = 'FeinwerkDashboardSegment_NewSegmentForWidget';
         $keys[] = 'FeinwerkDashboardSegment_NewSegmentIsDefault';
