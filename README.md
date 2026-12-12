@@ -22,16 +22,16 @@ widget its own, so a single dashboard can compare audiences and periods side by 
   A search field helps with long lists, and "New segment" opens Matomo's segment editor.
 - **A time range per widget:** give a widget a period of its own: today, yesterday, the last 7 or 30 days, this week,
   this month or this year, independent of the date chosen for the dashboard.
-- **The same report twice:** add a widget twice and give each copy its own segment, for example all visits next to
-  mobile visitors.
-- **One default for the whole dashboard:** a segment chosen with the "Dashboard segment" button in the bar at the top,
+- **The same report twice:** the copy symbol next to a segment in the menu adds a copy of the widget with that segment
+  right below it, for example mobile visitors next to all visits.
+- **One default for the whole dashboard:** a segment chosen with the "Default segment" button in the bar at the top,
   next to the date, filters the entire dashboard. Single widgets can keep a segment of their own or show all data.
 - **Always visible:** a small bar under the widget title shows the active segment and time range; "×" removes them.
 - **Remembered:** choices are stored per user, dashboard and website and come back every time the dashboard opens.
 
 **Which widgets support it:** report tables (for example Channel Types, Pages or Countries) get their own segment and
 time range. Graphs, sparklines, overview and real-time widgets, the Visitor Map and widgets of other plugins that load
-their data in the browser follow the dashboard default segment instead and show no buttons.
+their data in the browser follow the segment of the dashboard instead and show no buttons.
 
 **Get started:** open a dashboard and use the segment button in a widget header.
 
@@ -49,9 +49,9 @@ Documentation: [plugins.feinwerk.io](https://plugins.feinwerk.io/en/plugins/Fein
 
 - **Per‑widget segment**: pick a saved segment for any individual widget from a control in its
   header.
-- **Dashboard default**: set one default segment for the whole dashboard; widgets inherit it.
+- **Default segment**: set one for the whole dashboard; widgets use it.
 - **Three states per widget**: inherit the default · a specific segment · **No segment (all data)**,
-  which wins even over a dashboard default.
+  which wins even over the default segment.
 - **Per instance**: the *same* widget can appear twice on a dashboard with *different* segments
   (useful for side‑by‑side comparison).
 - **Per site**: segments are chosen and applied separately for each site; only the current site's
@@ -59,9 +59,9 @@ Documentation: [plugins.feinwerk.io](https://plugins.feinwerk.io/en/plugins/Fein
 - **Per‑widget time range**: optionally give a widget its own period/date (e.g. *Last 30 days* or
   *Yesterday*) independent of the dashboard's range.
 - A small **bar under the widget header** shows the active segment and time range, each with a **×**
-  to remove it (back to the dashboard default / the dashboard time range).
+  to remove it (back to the segment / the time range of the dashboard).
 
-Precedence: `per‑widget setting (report tables)  >  segment picked at the top during the visit  >  dashboard default (= the dashboard's global segment)  >  the segment you had before`.
+Precedence: `per‑widget setting (report tables)  >  segment picked at the top during the visit  >  default segment of the dashboard  >  the segment you had before`.
 
 ## How it works
 
@@ -70,9 +70,10 @@ plugin, so Matomo updates keep working:
 
 - Each widget on a dashboard remembers its own segment and time range. If you add the same widget
   twice, each copy keeps its own choice.
-- A **dashboard default** sets Matomo's normal segment while the dashboard is open, without
+- The **default segment** sets Matomo's normal segment while the dashboard is open, without
   reloading the page, so every widget follows it, including graphs and the Live! widget. When you
-  leave the dashboard, the segment you had before comes back.
+  leave the dashboard, the segment you had before comes back. A segment you picked at the top on the dashboard goes
+  along instead; the menu of the button also takes you back to the default.
 - Your choices are stored per user, dashboard and website in the plugin's own database table
   `dashboard_widget_settings`.
 - The picker lists the saved segments of Matomo's segment editor.
@@ -110,8 +111,8 @@ Do not uninstall `DashboardSegment` yourself.
 
 1. Open a dashboard.
 2. Use the **segment button** in a widget's header to pick a segment, "No segment (all data)", or
-   "Use dashboard default". The calendar button next to it gives the widget a time range of its own.
-3. Use the **Dashboard segment** button in the bar at the top, next to the date, to set a default for the whole
+   "Use dashboard segment". The calendar button next to it gives the widget a time range of its own.
+3. Use the **Default segment** button in the bar at the top, next to the date, to set a default for the whole
    dashboard.
 4. Switch sites to manage each site's selection independently.
 
@@ -147,13 +148,13 @@ calls, because Matomo otherwise returns only the first 100 entries of a list.
 
 ## Known limitations / roadmap
 
-- **A dashboard default filters the whole dashboard**, including reactive / live widgets
+- **The default segment filters the whole dashboard**, including reactive / live widgets
   (evolution graphs, KPI / single‑metric widgets, sparklines, the **Live!** widget, the visitor
   map). Opening a dashboard whose default is a segment activates that segment as Matomo's **global**
   segment (it also shows in the native segment selector) and restores your previous segment when you
-  leave the dashboard. A manual change to the global segment while you are on the dashboard wins
-  until you reopen it. What remains impossible for an additive plugin is a **per‑widget** segment
-  *exception* on those reactive widgets: they follow the dashboard default, so their per‑widget
+  leave the dashboard. A segment you pick at the top while you are on the dashboard wins until you reopen it, and
+  goes along when you leave. What remains impossible for an additive plugin is a **per‑widget** segment
+  *exception* on those reactive widgets: they follow the segment of the dashboard, so their per‑widget
   pickers stay hidden. Per‑widget overrides still apply to the standard server‑rendered report
   widgets (the majority).
 - The segment you had before a dashboard with a default is remembered per browser tab. Opening such a dashboard from a

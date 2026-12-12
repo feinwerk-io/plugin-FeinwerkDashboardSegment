@@ -1,5 +1,23 @@
 # Changelog
 
+## 5.5.0
+
+- The button in the bar at the top is now called "Default segment", and the choice in a widget's menu "Use dashboard
+  segment": a segment picked at the top applies to these widgets as well. Without a default it says "No default segment".
+- Where the bar at the top is tight, the button shows the word "Default" instead of repeating the segment's name, which
+  Matomo's own segment selector next to it shows already. Where the two differ, the name stays as long as there is room.
+- Where another segment than the default is chosen at the top, the menu of the button names it first and has a link back
+  to the default segment.
+- A segment you pick at the top on a dashboard with a default segment goes along when you leave the dashboard. Without
+  such a pick the segment from before comes back, as until now.
+- The segment menu of a widget has a copy symbol next to each segment: it adds a copy of the widget with that segment
+  right below it.
+- Together with Feinwerk Dashboard Sharing the buttons in the bar at the top keep their full labels where there is room.
+- The button on the page for installing the Feinwerk Connector has more contrast, in light and dark mode. After an
+  activation that failed, the page shows the actual state.
+- French: a no-break space before colons and other double punctuation marks.
+- Browsers without support for mixed colors show all colors of chips and menus.
+
 ## 5.4.2
 
 - Fixed: after a click on a dashboard in the menu its widgets could stay empty for 10 seconds and then load without the

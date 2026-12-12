@@ -1,6 +1,6 @@
 __Does it change my existing dashboards?__
 
-No. Until you choose a segment or time range for a widget or set a dashboard default, everything behaves exactly like standard Matomo.
+No. Until you choose a segment or time range for a widget or set a default segment for the dashboard, everything behaves exactly like standard Matomo.
 
 __Which segments can I use?__
 
@@ -16,11 +16,11 @@ Report widgets that show a table, for example Channel Types, Pages, Entry pages,
 
 __How do I filter graphs and the Real-time widget then?__
 
-With the "Dashboard segment" button in the bar at the top, next to the date. It filters the whole dashboard, including graphs, sparklines, the Real-time widgets and the Visitor Map. When you leave the dashboard, the segment you had before comes back.
+With the "Default segment" button in the bar at the top, next to the date. It filters the whole dashboard, including graphs, sparklines, the Real-time widgets and the Visitor Map. When you leave the dashboard, the segment you had before comes back, unless you picked another one at the top meanwhile.
 
 __Can the same widget appear twice with different segments?__
 
-Yes. Add the widget twice and give each copy its own segment, for example to compare all visits with mobile visitors side by side.
+Yes. In the segment menu of a widget, the copy symbol next to a segment adds a copy of the widget with that segment right below it, for example to compare all visits with mobile visitors.
 
 __Are my choices the same on every website?__
 

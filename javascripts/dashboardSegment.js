@@ -487,15 +487,49 @@
     // there into the hash, which is no pick of the user.
     function pageSegment() { return readGlobalSegment() || querySegment(); }
 
+    // The segments the plugin has put at the top since it took the segment to come back to. The browser's back button
+    // brings them back with the addresses of that time: that is no pick of the user.
+    var drivenSegments = [];
+
+    function drivenEarlier(segment) {
+        return FeinwerkDashboardSegment.appliedSegment !== null && drivenSegments.indexOf(segment) !== -1;
+    }
+
     // Whether the user has picked another segment at the top since the dashboard was entered or the plugin set one. It
     // stands then, over a default and over the segment to come back to, and is the user's own from now on.
     function userPickedSegment() {
-        if (pageSegment() === segmentLeftAtTop) { return false; }
+        if (pageSegment() === segmentLeftAtTop || drivenEarlier(pageSegment())) { return false; }
+        keepSegmentAtTop();
+        return true;
+    }
+
+    function keepSegmentAtTop() {
         FeinwerkDashboardSegment.appliedSegment = null;
         FeinwerkDashboardSegment.baselineSegment = null;
+        drivenSegments = [];
         rememberDriveState();
         cancelPendingGlobalSegment();
-        return true;
+    }
+
+    // The address changed on the same dashboard: remembers whether that was a pick at the top ("All visits" too, which
+    // leaves no segment in the address). Until the dashboard is left the default stays one click away in its menu.
+    var pickedOnDashboard = false;
+
+    function noticePick() {
+        pickedOnDashboard = pageSegment() !== segmentLeftAtTop && !drivenEarlier(pageSegment());
+    }
+
+    // A dashboard is left: a segment picked there goes along, and so does one that the new address brings itself.
+    // Otherwise the segment from before the dashboard's default comes back (a link without a segment is no pick).
+    function keepPickOnLeaving() {
+        var now = pageSegment();
+        if (pickedOnDashboard || (now !== '' && now !== segmentLeftAtTop && !drivenEarlier(now))) { keepSegmentAtTop(); }
+    }
+
+    // Whether the top shows the dashboard's default segment.
+    function defaultIsAtTop() {
+        var desired = FeinwerkDashboardSegment.desiredGlobalForSettings();
+        return desired.drive && pageSegment() === (desired.value || querySegment());
     }
 
     // The segment a widget gets from the address, encoded as it stands there (Matomo's dashboardWidget.reload does so).
@@ -655,10 +689,20 @@
         }
         // the user's own segment, taken on every entry while no default drives the top (a
         // segment picked by hand between two defaulted dashboards is the one to come back to)
-        if (this.appliedSegment === null || this.baselineSegment === null) { this.baselineSegment = current; }
+        if (this.appliedSegment === null || this.baselineSegment === null) {
+            this.baselineSegment = current;
+            drivenSegments = [];
+        }
         this.appliedSegment = desired.value;
+        var driven = desired.value || querySegment();
+        if (drivenSegments.indexOf(driven) === -1) { drivenSegments.push(driven); }
         rememberDriveState();
-        if (current === desired.value) { cancelPendingGlobalSegment(); return false; } // already correct -> no reload
+        if (current === desired.value) { // already correct -> no reload
+            segmentLeftAtTop = pageSegment(); // the default from now on, also where the user had picked it before
+            pickedOnDashboard = false;
+            cancelPendingGlobalSegment();
+            return false;
+        }
         return applyGlobalSegment(desired.value);
     };
 
@@ -696,12 +740,20 @@
                 window.sessionStorage.setItem(DRIVE_STATE, JSON.stringify({
                     login: (window.piwik && window.piwik.userLogin) || '',
                     baseline: self.baselineSegment,
-                    applied: self.appliedSegment
+                    applied: self.appliedSegment,
+                    driven: drivenSegments
                 }));
             }
         } catch (e) {
             // in memory only
         }
+    }
+
+    // The segments the plugin had put at the top before the reload, the last one at least.
+    function drivenBefore(state) {
+        var list = Array.isArray(state.driven) ? state.driven.filter(function (x) { return typeof x === 'string'; }) : [];
+        var last = state.applied || querySegment();
+        return list.indexOf(last) === -1 ? list.concat(last) : list;
     }
 
     // The kept state counts only where the page shows at the top the segment it says the plugin set: a reload or a
@@ -712,10 +764,12 @@
             var state = JSON.parse(window.sessionStorage.getItem(DRIVE_STATE) || 'null');
             var user = (window.piwik && window.piwik.userLogin) || '';
             if (state && typeof state.applied === 'string' && (state.baseline === null || typeof state.baseline === 'string')
-                && state.login === user && readGlobalSegment() === state.applied
+                && state.login === user
+                && (readGlobalSegment() === state.applied || drivenBefore(state).indexOf(pageSegment()) !== -1)
             ) {
                 this.appliedSegment = state.applied;
                 this.baselineSegment = state.baseline;
+                drivenSegments = drivenBefore(state);
             } else if (state) {
                 window.sessionStorage.removeItem(DRIVE_STATE);
             }
@@ -925,9 +979,10 @@
         $menu.css({ position: rect ? 'fixed' : 'absolute', top: top, left: left });
     }
 
-    // options: { label, heading (a visible first line, optional), items: [{label, value}], current, search (placeholder and
+    // options: { label, heading (a visible first line, optional), headLink (a link under it, [$el], optional), items: [{label, value}], current, search (placeholder and
     // label, or null), noMatch, note (a muted line under the list, optional), footers (links under the list, [$el]),
-    // onPick(value) }
+    // onPick(value), rowAction: { icon, title, run(value) } (a symbol at the end of each row with a value, for the mouse;
+    // the keyboard and screen readers have the same action as a link under the list) }
     function showMenu($opener, options) {
         if (activeMenu && activeMenu.opener === $opener[0]) { closeActiveMenu(true); return; } // the same button again
         closeActiveMenu(false);
@@ -971,6 +1026,16 @@
                 .append(window.$('<span class="dsCheck" aria-hidden="true">✓</span>'))
                 .append(window.$('<span class="dsItemLabel"></span>').text(it.label));
             if (isActive) { $r.addClass('active'); }
+            if (options.rowAction && it.value) {
+                $r.append(window.$('<span class="dsRowAction" aria-hidden="true"></span>')
+                    .addClass(options.rowAction.icon)
+                    .attr('title', options.rowAction.title)
+                    .on('click', function (e) {
+                        e.stopPropagation();
+                        close(false);
+                        options.rowAction.run(it.value);
+                    }));
+            }
             $r.on('click', function () { pick(it.value); });
             $r.on('keydown', function (e) {
                 var list = visibleRows();
@@ -995,6 +1060,15 @@
         var headingId = listId + '-heading';
         if (options.heading) {
             $menu.append(window.$('<div class="dsMenuHeading"></div>').attr('id', headingId).text(options.heading));
+        }
+        if (options.headLink) {
+            options.headLink.on('keydown', function (e) {
+                if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    if ($search) { $search[0].focus(); } else { focusRow(0); }
+                } else if (e.key === ' ') { e.preventDefault(); options.headLink.trigger('click'); }
+            });
+            $menu.append(options.headLink);
         }
         if (options.search) {
             $menu.addClass('dsSearchable');
@@ -1021,6 +1095,7 @@
                     e.preventDefault();
                     if (!visibleRows().length && footers.length) { footers[0][0].focus(); } else { focusRow(0); }
                 }
+                else if (e.key === 'ArrowUp' && options.headLink) { e.preventDefault(); options.headLink[0].focus(); }
                 else if (e.key === 'Enter') {
                     e.preventDefault();
                     var list = visibleRows();
@@ -1108,7 +1183,9 @@
         try { $content.dialog('close'); } catch (e) { /* not a dialog any more */ }
     }
 
-    // extras: { newFor: function () returning the widget's instance id or 'default', copy: function () }
+    // extras: { newFor: function () returning the widget's instance id or 'default', copy: function () (asks for the
+    // segment of the copy), copyWith: function (segment), atTop: the segment at the top where it is not the default,
+    // backToDefault: function () }
     function openSegmentMenu($anchor, current, onPick, emptyKey, label, extras) {
         extras = extras || {};
         FeinwerkDashboardSegment.loadSegments(function (segments) {
@@ -1119,6 +1196,20 @@
             (segments || []).forEach(function (s) { items.push({ label: s.name, value: s.definition }); });
 
             var footers = [];
+            var heading = null;
+            var $back = null;
+            if (extras.backToDefault) {
+                heading = _pk_translate('FeinwerkDashboardSegment_SegmentAtTop', [extras.atTop
+                    ? FeinwerkDashboardSegment.segmentName(savedDefinition(segments, extras.atTop))
+                    : _pk_translate('SegmentEditor_DefaultAllVisits')]);
+                $back = window.$('<a href="javascript:;" class="dsLink dsBackToDefault"></a>')
+                    .append(window.$('<span class="icon-replay" aria-hidden="true"></span>'))
+                    .append(window.$('<span class="dsLinkText"></span>').text(_pk_translate('FeinwerkDashboardSegment_BackToDefault')));
+                $back.on('click', function () {
+                    closeActiveMenu(true);
+                    extras.backToDefault();
+                });
+            }
             if (segmentEditorAvailable()) {
                 // Matomo's own icon font, not an emoji: without an emoji font a browser shows an empty box
                 var $new = window.$('<a href="javascript:;" class="dsLink dsNewSegment"></a>')
@@ -1133,7 +1224,7 @@
             }
             if (extras.copy) {
                 var $copy = window.$('<a href="javascript:;" class="dsLink dsAddCopy"></a>')
-                    .append(window.$('<span class="icon-plus-square" aria-hidden="true"></span>'))
+                    .append(window.$('<span class="icon-content-copy" aria-hidden="true"></span>'))
                     .append(window.$('<span class="dsLinkText"></span>').text(_pk_translate('FeinwerkDashboardSegment_AddCopyWithSegment')));
                 $copy.on('click', function () {
                     closeActiveMenu(false);
@@ -1144,6 +1235,16 @@
             }
             showMenu($anchor, {
                 label: label || _pk_translate('FeinwerkDashboardSegment_PickSegment'),
+                heading: heading,
+                headLink: $back,
+                rowAction: extras.copyWith ? {
+                    icon: 'icon-content-copy',
+                    title: _pk_translate('FeinwerkDashboardSegment_CopyWithThisSegment'),
+                    run: function (value) {
+                        leaveMaximised($anchor);
+                        window.setTimeout(function () { extras.copyWith(value); }, 0);
+                    }
+                } : null,
                 items: items,
                 current: current,
                 search: _pk_translate('FeinwerkDashboardSegment_SearchSegments'),
@@ -1245,7 +1346,7 @@
             var d = String(s.definition || '');
             var decoded = d;
             try { decoded = decodeURIComponent(d); } catch (e) { /* keep d */ }
-            if (d === segment || decoded === segment) { found = d; }
+            if (d === segment || decoded === segment || guardSegment(d) === segment) { found = d; }
         });
         return found;
     }
@@ -1275,6 +1376,7 @@
                     // editor is the one to come back to (without an earlier default the note
                     // has no baseline, then the segment at the top before the editor is the user's).
                     self.appliedSegment = note.segment;
+                    drivenSegments = [note.segment];
                     self.baselineSegment = (note.baseline !== null && note.baseline !== undefined) ? note.baseline : note.before;
                     rememberDriveState();
                 }
@@ -1323,6 +1425,12 @@
         });
     };
 
+    function addCopy(widget, segment) {
+        FeinwerkDashboardSegment.addCopyWithSegment(widget, segment).then(function (added) {
+            if (!added) { notifySaveError(); }
+        });
+    }
+
     function openCopyMenu($anchor, widget) {
         FeinwerkDashboardSegment.loadSegments(function (segments) {
             var items = [{ label: _pk_translate('FeinwerkDashboardSegment_NoSegment'), value: NONE }];
@@ -1336,10 +1444,7 @@
                 noMatch: _pk_translate('FeinwerkDashboardSegment_NoMatchingSegment'),
                 note: (segments || []).length ? null : _pk_translate('FeinwerkDashboardSegment_NoSavedSegments'),
                 footers: [],
-                onPick: function (value) {
-                    FeinwerkDashboardSegment.addCopyWithSegment(widget, value).then(function (added) {
-                        if (!added) { notifySaveError(); }
-                    });
+                onPick: function (value) { addCopy(widget, value);
                 }
             });
         });
@@ -1559,7 +1664,8 @@
                 });
             }, null, null, {
                 newFor: function () { return ensureInstanceId(widget); },
-                copy: function () { openCopyMenu($segBtn, widget); }
+                copy: function () { openCopyMenu($segBtn, widget); },
+                copyWith: function (value) { addCopy(widget, value); }
             });
         });
 
@@ -1633,18 +1739,28 @@
     };
 
     // ---- room in Matomo's top bar ------------------------------------------------------------
-    // As in Feinwerk Dashboard Sharing, the label "Dashboard segment:" gives way when
-    // the bar would need another row: first to a short "Default:", then (after Dashboard Sharing's labels) entirely, with
-    // icon and name left; the full label stays for screen readers (visually hidden) and in the tooltip.
+    // As in Feinwerk Dashboard Sharing, the label "Default segment:" gives way when the bar would need another row:
+    // first to a short "Default:", then (after Dashboard Sharing's labels) to the word "Default" alone. The name stands in
+    // Matomo's segment selector next to it then; where that one shows another segment, the name is cut short first and
+    // goes only where that saves no row. The word alone also stands for "No default segment", in normal weight.
+    // The full label and name stay for screen readers (visually hidden) and in the tooltip.
     // javascripts/fwtopbar.js (shared with Dashboard Sharing) decides for both plugins together.
     function scheduleFit() {
         if (window.fwTopBar && typeof window.fwTopBar.schedule === 'function') { window.fwTopBar.schedule(); }
     }
 
+    // The default was changed in the menu. That drives the global segment live; the widgets are reloaded here only when
+    // that did not already navigate (which reloads everything). "No default (segment chosen at the top)" keeps a segment
+    // the user has picked at the top.
+    FeinwerkDashboardSegment.defaultChanged = function (value) {
+        if (value === '' && pickedOnDashboard) { keepSegmentAtTop(); }
+        if (!this.syncGlobalSegmentForDashboard()) { this.reloadAllWidgets(); }
+    };
+
     var renderDefaultControl = null; // writes the current default into the button shown last
 
     // The dashboard default segment as a button in Matomo's bar at the top (website, date, segment, Manage Dashboard),
-    // in Matomo's own top-control markup: "[icon] Dashboard segment: <name>". The slot comes from
+    // in Matomo's own top-control markup: "[icon] Default segment: <name>". The slot comes from
     // Template.nextToCalendar; where the bar is missing the button goes above the widgets.
     FeinwerkDashboardSegment.injectDefaultControl = function () {
         var self = this;
@@ -1667,7 +1783,10 @@
         // so a voice command with the visible word reaches the button
         var $label = window.$('<span class="dashboardSegmentDefaultLabel"></span>')
             .append(window.$('<span class="dsLabelFull"></span>').text(_pk_translate('FeinwerkDashboardSegment_DashboardSegmentButton') + ' '))
-            .append(window.$('<span class="dsLabelShort"></span>').text(_pk_translate('FeinwerkDashboardSegment_DashboardSegmentButtonShort') + ' '));
+            .append(window.$('<span class="dsLabelShort"></span>').text(_pk_translate('FeinwerkDashboardSegment_DashboardSegmentButtonShort') + ' '))
+            // the short label without its colon (French has a space before it), alone in the smallest form
+            .append(window.$('<span class="dsLabelBare" aria-hidden="true"></span>')
+                .text(String(_pk_translate('FeinwerkDashboardSegment_DashboardSegmentButtonShort')).replace(/[\s\u00a0]*:\s*$/, '')));
         $value.append(window.$('<span class="dashboardSegmentDefaultText"></span>')
             .append($label)
             .append($name));
@@ -1694,7 +1813,8 @@
             // the icon stays first
         }
         if ($slot.length && $ctrl[0] && window.fwTopBar && typeof window.fwTopBar.register === 'function') {
-            // first step: the short label (order 10); Feinwerk Dashboard Sharing's labels (20); last: no label (30)
+            // the short label (order 10); Feinwerk Dashboard Sharing's labels (20); the word
+            // "Default" alone (30), and that also where the top shows another segment (40)
             window.fwTopBar.register({
                 el: $ctrl[0],
                 order: 10,
@@ -1707,6 +1827,13 @@
                     set: function (on) { $ctrl.toggleClass('dashboardSegmentDefault--compact', !!on); }
                 });
             }
+            if ($value[0]) {
+                window.fwTopBar.register({
+                    el: $value[0],
+                    order: 40,
+                    set: function (on) { $ctrl.toggleClass('dashboardSegmentDefault--bare', !!on); }
+                });
+            }
         }
 
         function render() {
@@ -1716,6 +1843,7 @@
             $value.attr('title', _pk_translate('FeinwerkDashboardSegment_DashboardSegmentButton') + ' ' + label + '\n'
                 + _pk_translate('FeinwerkDashboardSegment_DashboardSegmentTooltip'));
             $ctrl.toggleClass('dashboardSegmentDefault--set', !!self.settings.defaultAction);
+            $ctrl.toggleClass('dashboardSegmentDefault--atTop', defaultIsAtTop());
             scheduleFit();
         }
 
@@ -1730,12 +1858,14 @@
                 self.saveDefault(value).then(function (saved) {
                     if (!saved) { return; }
                     render();
-                    // Changing the default drives the global segment live; only reload widgets
-                    // ourselves when that did not already navigate (which reloads everything).
-                    if (!self.syncGlobalSegmentForDashboard()) { self.reloadAllWidgets(); }
+                    self.defaultChanged(value);
                 });
             }, 'FeinwerkDashboardSegment_NoDashboardDefault', _pk_translate('FeinwerkDashboardSegment_DashboardDefaultSegment'), {
-                newFor: function () { return 'default'; }
+                newFor: function () { return 'default'; },
+                atTop: pageSegment(),
+                backToDefault: self.settings.defaultAction && !defaultIsAtTop()
+                    ? function () { self.syncGlobalSegmentForDashboard(); }
+                    : null
             });
         });
 
@@ -1786,6 +1916,7 @@
     function enterDashboard() {
         dashboardEntry++;
         segmentLeftAtTop = pageSegment();
+        pickedOnDashboard = false;
         FeinwerkDashboardSegment.installWrapper();
         forgetSettingsKnown(); // the widgets of the dashboard just entered wait for its settings
         FeinwerkDashboardSegment.settings = { widgets: {}, defaultAction: null }; // not those of the one left
@@ -1880,9 +2011,11 @@
         var lastDashboard = currentDashboardId();
         function onContextMaybeChanged() {
             var ctx = currentIdSite() + '|' + currentDashboardId();
-            if (ctx === lastContext) { return; }
-            // left before its settings were there: a segment picked meanwhile goes along, not the one from before
-            if (lastDashboard !== null && entryApplied !== dashboardEntry) { userPickedSegment(); }
+            if (ctx === lastContext) {
+                noticePick();
+                return;
+            }
+            if (lastDashboard !== null) { keepPickOnLeaving(); }
             lastContext = ctx;
             lastDashboard = currentDashboardId();
             closeActiveMenu(false); // a menu of the dashboard just left would save to the new one
@@ -1895,10 +2028,14 @@
         // Right at the window, as Matomo's MatomoUrl does, and after it: Matomo has read the new address then and has
         // aborted the requests of the page left. A jQuery handler would run before Matomo where another script bound
         // one earlier.
+        function onHashChange() {
+            onContextMaybeChanged();
+            if (renderDefaultControl) { renderDefaultControl(); } // it shows whether the top has the default
+        }
         if (typeof window.addEventListener === 'function') {
-            window.addEventListener('hashchange', onContextMaybeChanged);
+            window.addEventListener('hashchange', onHashChange);
         } else {
-            window.$(window).on('hashchange', onContextMaybeChanged);
+            window.$(window).on('hashchange', onHashChange);
         }
         if (window.piwik && window.piwik.on) {
             window.piwik.on('Dashboard.loadDashboard', onContextMaybeChanged);
