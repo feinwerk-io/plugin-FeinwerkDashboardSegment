@@ -125,7 +125,7 @@
     });
 }
 
-// "No segment (all data)": no filter, so no colour (Peter, 2026-11-24, D2): an outline only
+// "No segment (all data)": no filter, so no colour: an outline only
 .dashboardSegmentChip.is-segment.is-all {
     color: ~"var(--theme-color-text-lighter, #646464)";
     background: transparent;
@@ -325,7 +325,7 @@
         white-space: nowrap;
     }
 
-    // B2: the short label ("Default:") stands in for the full one where the full one would cost the top bar a row, and on
+    // The short label ("Default:") stands in for the full one where the full one would cost the top bar a row, and on
     // phones; screen readers read the full one. Without a default the button says "No default" on its own then.
     .dsLabelShort { display: none; }
     &.dashboardSegmentDefault--short .dsLabelFull {
@@ -357,7 +357,7 @@
         &:not(.dashboardSegmentDefault--set) .dsLabelShort { display: none; }
     }
 
-    // P4 B: where even the short label would cost the top bar a row, only icon and name show; screen readers still read
+    // Where even the short label would cost the top bar a row, only icon and name show; screen readers still read
     // the full label
     &.dashboardSegmentDefault--compact .dashboardSegmentDefaultLabel {
         position: absolute;

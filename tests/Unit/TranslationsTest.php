@@ -12,9 +12,8 @@ namespace Piwik\Plugins\FeinwerkDashboardSegment\tests\Unit;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The plugin ships English, German, French, Spanish and Italian (Peter, 2026-11-19: "bitte alle Plugins mindestens in
- * französisch, spanisch, italienisch, deutsch, englisch ausliefern"). Every language has exactly the English keys in
- * the English order and the same placeholders; no text has an en or em dash or a URL.
+ * The plugin ships English, German, French, Spanish and Italian. Every language has exactly the English keys in the
+ * English order and the same placeholders; no text has an en or em dash or a URL.
  *
  * @group FeinwerkDashboardSegment
  */

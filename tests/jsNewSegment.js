@@ -1,5 +1,5 @@
 /**
- * "New segment" from a menu (run: `node tests/jsNewSegment.js` from the plugin dir): Peter, 2026-11-24 (B1). The segment
+ * "New segment" from a menu (run: `node tests/jsNewSegment.js` from the plugin dir). The segment
  * saved in Matomo's editor goes to the widget (or the dashboard default) whose menu opened the editor, and the segment
  * at the top goes back to what it was. Matomo reloads the page after saving (addSegmentAsNew in the hash); a note in
  * sessionStorage carries the target across that reload, read once, 15 minutes at most.
@@ -127,7 +127,7 @@ Promise.resolve()
         check(DS.baselineSegment === 'visitorType==new', 'the user\'s own segment stays the one to come back to, got ' + DS.baselineSegment);
     })
     // 2b. the default's "New segment" on a dashboard without an earlier default: the segment at the top before the
-    //     editor is the one to come back to, not the new segment (code review 2026-11-29)
+    //     editor is the one to come back to, not the new segment
     .then(function () { settings.defaultAction = null; note('default', 'visitorType==returning', { baseline: null }); afterSave('deviceType==smartphone'); return run(); })
     .then(function () {
         check(DS.appliedSegment === 'deviceType==smartphone' && DS.baselineSegment === 'visitorType==returning',
