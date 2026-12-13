@@ -18,6 +18,10 @@ __How do I filter graphs and the Real-time widget then?__
 
 With the "Default segment" button in the bar at the top, next to the date. It filters the whole dashboard, including graphs, sparklines, the Real-time widgets and the Visitor Map. When you leave the dashboard, the segment you had before comes back, unless you picked another one at the top meanwhile.
 
+__Can I bookmark a dashboard with a certain segment?__
+
+Yes. Pick the segment at the top and bookmark the page, or copy its address. The address opens your dashboard with that segment, even if the dashboard has another default segment. The menu of the "Default segment" button leads back to the default, and opened from the menu the dashboard starts with its default segment as always. In Matomo every user has dashboards of their own: a colleague who opens the address sees their own dashboard with that segment. To give a dashboard to colleagues, use Feinwerk Dashboard Sharing.
+
 __Can the same widget appear twice with different segments?__
 
 Yes. In the segment menu of a widget, the copy symbol next to a segment adds a copy of the widget with that segment right below it, for example to compare all visits with mobile visitors.
