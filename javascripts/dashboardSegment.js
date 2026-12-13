@@ -469,10 +469,14 @@
     // before that, it names the page just left, and writing it back would send the user there again.
     function hashParams() {
         var mu = matomoUrl();
-        if (mu && typeof mu.parse === 'function' && window.location && typeof window.location.hash === 'string') {
-            return mu.parse(window.location.hash.replace(/^[#/?]+/, '')) || {};
-        }
-        return (mu && mu.hashParsed && mu.hashParsed.value) || {};
+        return (window.location && parsedHash(window.location.hash)) || (mu && mu.hashParsed && mu.hashParsed.value) || {};
+    }
+
+    // The parameters in a hash as it stands in an address or a link, null where Matomo cannot read it.
+    function parsedHash(hash) {
+        var mu = matomoUrl();
+        if (!mu || typeof mu.parse !== 'function' || typeof hash !== 'string') { return null; }
+        return mu.parse(hash.replace(/^[#/?]+/, '')) || {};
     }
 
     // The global segment currently in the URL hash, as a raw (decoded) definition. '' when none.
@@ -495,12 +499,138 @@
         return FeinwerkDashboardSegment.appliedSegment !== null && drivenSegments.indexOf(segment) !== -1;
     }
 
-    // Whether the user has picked another segment at the top since the dashboard was entered or the plugin set one. It
-    // stands then, over a default and over the segment to come back to, and is the user's own from now on.
+    // Whether the user has picked another segment at the top since the dashboard was entered or the plugin set one, or
+    // has opened the dashboard with a segment of its own in the address. It stands then, over a default and over the
+    // segment to come back to, and is the user's own from now on.
     function userPickedSegment() {
-        if (pageSegment() === segmentLeftAtTop || drivenEarlier(pageSegment())) { return false; }
+        var now = pageSegment();
+        // the default itself in a link stays the plugin's: leaving the dashboard then works as after a click
+        if (drivenEarlier(now) || (now === segmentLeftAtTop && !(linkedEntry && !isDefaultSegment(now)))) { return false; }
         keepSegmentAtTop();
         return true;
+    }
+
+    // ---- a segment that comes with the address ----------------------------------------------
+    // A link or a bookmark with a segment, or a reload after a pick, opens the dashboard with that segment instead of
+    // its default. A click in Matomo's menu only carries on the segment that was at the top before, and so does a page
+    // that a script opens: the default applies there. So what counts is the segment from before the address changed.
+    var topBefore = '';       // the segment at the top before; '' for a page opened from outside
+    var linkedEntry = false;  // the dashboard was entered with a segment of its own in the address
+
+    // Asked when the address has changed, before the plugin forgets which segments it has set itself. A link to a
+    // dashboard that the user does not have ends on the first one: Matomo changes the number before anything has
+    // rendered, and the link's segment still counts.
+    function addressBringsSegment() {
+        var now = pageSegment();
+        if (linkedEntry && renderedDashboard === null && now === segmentLeftAtTop && !menuJustClicked()) { return true; }
+        return now !== '' && now !== topBefore && !drivenEarlier(now);
+    }
+
+    function addressParam(name) {
+        var b = window.broadcast;
+        return (b && (b.getValueFromHash(name) || b.getValueFromUrl(name))) || '';
+    }
+
+    // Matomo's own link "View dashboard for this segment" (in its list of segments) asks for the dashboards without
+    // saying which one; Matomo then opens the first. Its segment counts even if it was at the top already.
+    function forgetTopForSegmentLink(hash) {
+        var params = parsedHash(hash) || {};
+        if (params.category !== 'Dashboard_Dashboard' || !isNaN(parseInt(params.subcategory, 10))) { return false; }
+        topBefore = '';
+        return true;
+    }
+
+    // Remembers the segment at the top for the next change of the address, per browser tab also for the next page load.
+    // An address without a page is only a step: Matomo adds the first page itself.
+    var TAB_TOP = 'fwdsTabTop';
+
+    function pageName() { return currentIdSite() + '|' + currentDashboardId(); }
+
+    function rememberTop() {
+        if (forgetTopForSegmentLink(window.location && window.location.hash)
+            || !addressParam('category') || !addressParam('subcategory')) { return; }
+        topBefore = pageSegment();
+        try {
+            window.sessionStorage.setItem(TAB_TOP, JSON.stringify({ page: pageName(), top: topBefore, own: pickedOnDashboard || linkedEntry }));
+        } catch (e) {
+            // in memory only
+        }
+    }
+
+    function tabTop() {
+        try {
+            var tab = JSON.parse(window.sessionStorage.getItem(TAB_TOP) || 'null');
+            return tab && typeof tab.top === 'string' ? tab : null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    // Whether the page came with an address of its own (a link, a bookmark, a form), not by a reload or the back button.
+    function loadedByAddress() {
+        var timing = window.performance && window.performance.getEntriesByType && window.performance.getEntriesByType('navigation')[0];
+        return !!timing && timing.type === 'navigate';
+    }
+
+    // The segment that was at the top before this page loaded, where the load only carries it on; '' for a link, a
+    // bookmark or a typed address.
+    function topBeforeLoad() {
+        var tab = tabTop();
+        var byAddress = loadedByAddress();
+        if (tab && tab.page === pageName()) {
+            // The tab showed this very dashboard (a reload, or a login in between) and knows whether the segment was the
+            // user's own. If not, a reload shows the default or, where it overtook that one, the segment from before.
+            if (tab.own) { return ''; }
+            return byAddress ? tab.top : pageSegment();
+        }
+        if (!byAddress) { return tab ? tab.top : ''; } // a script has opened another dashboard with a reload
+        return openedFromMenu() ? pageSegment() : '';
+    }
+
+    // A dashboard opened from Matomo's menu in a new tab (middle button, a click with Ctrl, Cmd or Shift, the browser's
+    // own menu) starts with its default as after a plain click. The new tab cannot tell the entry's address from a
+    // link, so this tab leaves a note of it for two minutes.
+    var MENU_LINKS = 'fwdsMenuLinks';
+
+    function menuLinkKey(hash) {
+        var params = parsedHash(hash) || {};
+        return [params.idSite, params.subcategory, params.segment].join('|');
+    }
+
+    function recentMenuLinks() {
+        var list = JSON.parse(window.localStorage.getItem(MENU_LINKS) || '[]');
+        var recent = (Array.isArray(list) ? list : []).filter(function (link) {
+            return link && typeof link.key === 'string' && Math.abs(Date.now() - link.at) < 2 * 60 * 1000;
+        });
+        if (!recent.length) { window.localStorage.removeItem(MENU_LINKS); }
+        return recent.slice(-20);
+    }
+
+    function openedFromMenu() {
+        try {
+            var here = menuLinkKey(window.location.hash);
+            return recentMenuLinks().some(function (link) { return link.key === here; });
+        } catch (e) {
+            return false;
+        }
+    }
+
+    // When the menu was last used for this tab. Matomo says nothing about a click in the events that follow it.
+    var menuClickedAt = 0;
+
+    function menuJustClicked() { return Date.now() - menuClickedAt < 1000; }
+
+    function noticeMenu(e) {
+        var entry = e.target && e.target.closest && e.target.closest('.reportingMenu a, #mobile-left-menu a');
+        if (!entry) { return; }
+        if (e.type === 'click' && !e.ctrlKey && !e.metaKey && !e.shiftKey) { menuClickedAt = Date.now(); return; }
+        if (e.type === 'mousedown' && e.button !== 1) { return; }
+        if (!/[?&]category=Dashboard_Dashboard(&|$)/.test(entry.hash || '')) { return; }
+        try {
+            window.localStorage.setItem(MENU_LINKS, JSON.stringify(recentMenuLinks().concat({ key: menuLinkKey(entry.hash), at: Date.now() })));
+        } catch (err) {
+            // without localStorage the new tab takes the address for a link
+        }
     }
 
     function keepSegmentAtTop() {
@@ -526,10 +656,15 @@
         if (pickedOnDashboard || (now !== '' && now !== segmentLeftAtTop && !drivenEarlier(now))) { keepSegmentAtTop(); }
     }
 
+    // Whether this is the segment that the dashboard's settings put at the top (a link may have a percent sign in it
+    // unguarded).
+    function isDefaultSegment(segment) {
+        return guardSegment(segment) === guardSegment(FeinwerkDashboardSegment.desiredGlobalForSettings().value || querySegment());
+    }
+
     // Whether the top shows the dashboard's default segment.
     function defaultIsAtTop() {
-        var desired = FeinwerkDashboardSegment.desiredGlobalForSettings();
-        return desired.drive && pageSegment() === (desired.value || querySegment());
+        return FeinwerkDashboardSegment.desiredGlobalForSettings().drive && isDefaultSegment(pageSegment());
     }
 
     // The segment a widget gets from the address, encoded as it stands there (Matomo's dashboardWidget.reload does so).
@@ -617,7 +752,7 @@
     // Hash-only via MatomoUrl (no full page reload), keeping period/date and the rest of the hash,
     // exactly like the native selector. Returns true if it changed the hash.
     function applyGlobalSegmentNow(value) {
-        segmentLeftAtTop = value || querySegment();
+        segmentLeftAtTop = topBefore = value || querySegment();
         var mu = matomoUrl();
         if (mu && typeof mu.updateHash === 'function' && mu.hashParsed && mu.hashParsed.value) {
             mu.updateHash(window.$.extend({}, hashParams(), { segment: value }));
@@ -654,19 +789,25 @@
         return current === target ? null : target;
     };
 
+    // The user's own segment that was at the top before Matomo's editor put a new one there, null at any other time. It
+    // goes back there instead of the default.
+    var ownSegmentBefore = null;
+
     // The settings of the dashboard just entered are known: the global segment follows them, then the widget loads
     // that waited go out, or are dropped where the new segment at the top makes Matomo reload every widget anyway.
     // Without waiting loads the earlier way stays: `reloadRendered` reloads what was rendered before.
     function settleAfterSettings(reloadRendered) {
         entryApplied = dashboardEntry;
-        var picked = userPickedSegment(); // while the settings were on their way
-        var target = FeinwerkDashboardSegment.globalSegmentTarget();
+        var own = ownSegmentBefore;
+        ownSegmentBefore = null;
+        var picked = own === null && userPickedSegment(); // while the settings were on their way
+        var target = own === null ? FeinwerkDashboardSegment.globalSegmentTarget() : own;
         var reloads = target !== null && hashSegmentChangeReloads(target);
         markSettingsKnown();
         var held = takeHeldLoads();
         var changed = false;
         try {
-            changed = !picked && FeinwerkDashboardSegment.syncGlobalSegmentForDashboard();
+            changed = own === null ? !picked && FeinwerkDashboardSegment.syncGlobalSegmentForDashboard() : applyGlobalSegment(own);
         } catch (e) {
             if (window.console) { window.console.error('FeinwerkDashboardSegment default segment', e); }
         }
@@ -758,14 +899,17 @@
 
     // The kept state counts only where the page shows at the top the segment it says the plugin set: a reload or a
     // bookmark of that dashboard, or a link that kept the segment. A page with another segment (a bookmark, a typed
-    // address) keeps its own, and another user in the same tab starts fresh.
+    // address) keeps its own, and another user in the same tab starts fresh. A bookmark of another dashboard is a link,
+    // whatever the plugin has set before.
     FeinwerkDashboardSegment.loadDriveState = function () {
         try {
             var state = JSON.parse(window.sessionStorage.getItem(DRIVE_STATE) || 'null');
             var user = (window.piwik && window.piwik.userLogin) || '';
             if (state && typeof state.applied === 'string' && (state.baseline === null || typeof state.baseline === 'string')
                 && state.login === user
-                && (readGlobalSegment() === state.applied || drivenBefore(state).indexOf(pageSegment()) !== -1)
+                && (loadedByAddress()
+                    ? (tabTop() || {}).page === pageName() && pageSegment() === (state.applied || querySegment())
+                    : readGlobalSegment() === state.applied || drivenBefore(state).indexOf(pageSegment()) !== -1)
             ) {
                 this.appliedSegment = state.applied;
                 this.baselineSegment = state.baseline;
@@ -1257,8 +1401,8 @@
     }
 
     // ---- a segment made with "New segment" goes to the widget (or the default) it was made for ----------------
-    // Matomo's segment editor saves and then reloads the whole page with
-    // the new segment at the top (its mark: addSegmentAsNew in the hash). A short note in sessionStorage, written when
+    // Matomo's segment editor saves and then loads the whole page again with the new segment at the top. Its mark is the
+    // counter `updated` in the query string, which goes up by one. A short note in sessionStorage, written when
     // "New segment" is clicked, says for which widget or default it was meant and what was at the top before; on the
     // next entry of that dashboard the new segment goes there and the top goes back. The note lives 15 minutes and is
     // read once.
@@ -1282,6 +1426,7 @@
     // The editor closed without a save (its close button, Escape, a click outside), or never opened: the note goes, so
     // a segment saved later through Matomo's own editor is not handed to the widget.
     function watchNewSegmentEditor(noteAt) {
+        leavingPage = false; // a download may have set it without the page going away
         if (!leavingWatched && typeof window.addEventListener === 'function') {
             leavingWatched = true;
             window.addEventListener('beforeunload', function () { leavingPage = true; });
@@ -1312,6 +1457,9 @@
                 idDashboard: String(currentDashboardId()),
                 target: target,
                 before: readGlobalSegment(),
+                updated: updatedCount(),
+                // the top shows a segment of the user's own (picked, or from a link), not the default
+                own: !defaultIsAtTop() && (pickedOnDashboard || linkedEntry),
                 // the segment to come back to while a default drives the top, else none
                 baseline: FeinwerkDashboardSegment.appliedSegment !== null ? FeinwerkDashboardSegment.baselineSegment : null,
                 at: at
@@ -1320,6 +1468,10 @@
             // without sessionStorage "New segment" only opens Matomo's editor, as before
         }
         return at;
+    }
+
+    function updatedCount() {
+        return parseInt((window.broadcast && window.broadcast.getValueFromUrl('updated')) || '', 10) || 0;
     }
 
     function takeNewSegmentNote() {
@@ -1332,7 +1484,7 @@
         }
         if (!note || note.idSite !== String(currentIdSite()) || note.idDashboard !== String(currentDashboardId())) { return null; }
         if (!(Date.now() - note.at < 15 * 60 * 1000)) { return null; }
-        if (String(window.location.hash || '').indexOf('addSegmentAsNew=') === -1) { return null; } // not after a save
+        if (!(updatedCount() > note.updated)) { return null; } // not after a save
         var segment = readGlobalSegment();
         if (!segment || segment === note.before) { return null; }
         note.segment = segment;
@@ -1370,7 +1522,10 @@
                         window.setTimeout(function () { $w[0].scrollIntoView({ block: 'nearest' }); }, 1500);
                     }
                 }
-                if (saved) {
+                if (saved && note.own && note.target !== 'default' && readGlobalSegment() === note.segment) {
+                    keepSegmentAtTop();
+                    ownSegmentBefore = note.before;
+                } else if (saved) {
                     // As if the editor had not changed the top: the plugin now drives the new segment (a widget's: only
                     // until the restore of this entry puts the top back), and the user's own segment from before the
                     // editor is the one to come back to (without an earlier default the note
@@ -1912,11 +2067,13 @@
 
     var noticeContext = null; // enters the dashboard the address names, if that has not happened yet
 
-    // Entry point for (re)entering a dashboard.
-    function enterDashboard() {
+    // Entry point for (re)entering a dashboard. `linked`: the address has brought a segment of its own.
+    function enterDashboard(linked) {
         dashboardEntry++;
         segmentLeftAtTop = pageSegment();
         pickedOnDashboard = false;
+        linkedEntry = linked && currentDashboardId() !== null;
+        rememberTop();
         FeinwerkDashboardSegment.installWrapper();
         forgetSettingsKnown(); // the widgets of the dashboard just entered wait for its settings
         FeinwerkDashboardSegment.settings = { widgets: {}, defaultAction: null }; // not those of the one left
@@ -2005,30 +2162,36 @@
         window.$(document).on('fwsh:synced', function (e, idDashboard) { FeinwerkDashboardSegment.onSynced(idDashboard); });
 
         FeinwerkDashboardSegment.loadDriveState(); // what this tab drove before a reload
-        enterDashboard();
+        topBefore = topBeforeLoad();
+        enterDashboard(addressBringsSegment());
 
-        var lastContext = currentIdSite() + '|' + currentDashboardId();
+        var lastContext = pageName();
         var lastDashboard = currentDashboardId();
         function onContextMaybeChanged() {
-            var ctx = currentIdSite() + '|' + currentDashboardId();
-            if (ctx === lastContext) {
+            if (pageName() === lastContext) {
                 noticePick();
+                rememberTop();
                 return;
             }
+            changeContext(addressBringsSegment());
+        }
+        function changeContext(linked) {
             if (lastDashboard !== null) { keepPickOnLeaving(); }
-            lastContext = ctx;
+            lastContext = pageName();
             lastDashboard = currentDashboardId();
             closeActiveMenu(false); // a menu of the dashboard just left would save to the new one
             forgetRenderedDashboard(); // another dashboard (or site) is loading now
             forgetSegments();
             window.$('#dashboardSegmentDefault').remove();
-            enterDashboard();
+            enterDashboard(linked);
         }
         noticeContext = onContextMaybeChanged;
         // Right at the window, as Matomo's MatomoUrl does, and after it: Matomo has read the new address then and has
         // aborted the requests of the page left. A jQuery handler would run before Matomo where another script bound
         // one earlier.
-        function onHashChange() {
+        function onHashChange(e) {
+            // where Matomo has added the number already, only the event still has the link's address
+            forgetTopForSegmentLink(String((e && e.newURL) || '').replace(/^[^#]*/, ''));
             onContextMaybeChanged();
             if (renderDefaultControl) { renderDefaultControl(); } // it shows whether the top has the default
         }
@@ -2037,7 +2200,17 @@
         } else {
             window.$(window).on('hashchange', onHashChange);
         }
+        if (typeof document.addEventListener === 'function') {
+            ['mousedown', 'click', 'contextmenu'].forEach(function (name) { document.addEventListener(name, noticeMenu, true); });
+        }
         if (window.piwik && window.piwik.on) {
+            // A click on the entry of the dashboard already open: the address stays, Matomo loads the dashboard again,
+            // and it opens with its default like any other entry. Matomo's shortcut for a refresh (the key R) does the
+            // same without a click, and there everything stays as it is.
+            window.piwik.on('loadPage', function (category, subcategory) {
+                if (menuJustClicked() && currentDashboardId() !== null && category === 'Dashboard_Dashboard'
+                    && String(subcategory) === String(currentDashboardId())) { changeContext(false); }
+            });
             window.piwik.on('Dashboard.loadDashboard', onContextMaybeChanged);
             window.piwik.on('Dashboard.Dashboard.mounted', markDashboardRendered);
         }

@@ -1,5 +1,17 @@
 # Changelog
 
+## 5.6.0
+
+- A link or a bookmark to a dashboard keeps its segment: where the address contains a segment, the dashboard opens with
+  it instead of its default segment. The menu of the "Default segment" button leads back to the default.
+- The same holds for Matomo's own link to the dashboard in the list of segments, and for a segment you picked at the top
+  before you reload the page.
+- Opened from the menu, a dashboard starts with its default segment as before, also in a new tab. A click on the
+  dashboard that is already open now brings its default back as well.
+- "New segment" in the menu of a widget or of the default segment: the saved segment now really goes to that widget or
+  becomes the default. Until now Matomo saved it, but nothing happened on the dashboard.
+- The Matomo Marketplace page has new screenshots.
+
 ## 5.5.0
 
 - The button in the bar at the top is now called "Default segment", and the choice in a widget's menu "Use dashboard

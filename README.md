@@ -61,7 +61,7 @@ Documentation: [plugins.feinwerk.io](https://plugins.feinwerk.io/en/plugins/Fein
 - A small **bar under the widget header** shows the active segment and time range, each with a **×**
   to remove it (back to the segment / the time range of the dashboard).
 
-Precedence: `per‑widget setting (report tables)  >  segment picked at the top during the visit  >  default segment of the dashboard  >  the segment you had before`.
+Precedence: `per‑widget setting (report tables)  >  segment picked at the top or given by the link  >  default segment of the dashboard  >  the segment you had before`.
 
 ## How it works
 
@@ -150,13 +150,25 @@ calls, because Matomo otherwise returns only the first 100 entries of a list.
 
 - **The default segment filters the whole dashboard**, including reactive / live widgets
   (evolution graphs, KPI / single‑metric widgets, sparklines, the **Live!** widget, the visitor
-  map). Opening a dashboard whose default is a segment activates that segment as Matomo's **global**
+  map). Opening a dashboard with such a default from the menu activates it as Matomo's **global**
   segment (it also shows in the native segment selector) and restores your previous segment when you
-  leave the dashboard. A segment you pick at the top while you are on the dashboard wins until you reopen it, and
-  goes along when you leave. What remains impossible for an additive plugin is a **per‑widget** segment
+  leave the dashboard. A segment you pick at the top while you are on the dashboard wins, also after a
+  reload, until you open the dashboard from the menu again, and goes along when you leave. (A segment
+  that another dashboard, opened before in the same tab, has as its default does not count as your pick.) What
+  remains impossible for an additive plugin is a **per‑widget** segment
   *exception* on those reactive widgets: they follow the segment of the dashboard, so their per‑widget
   pickers stay hidden. Per‑widget overrides still apply to the standard server‑rendered report
   widgets (the majority).
+- **Links and bookmarks keep their segment:** where the address of a dashboard contains a segment, the dashboard opens
+  with it instead of its default, also from the link "View dashboard for this segment" in Matomo's list of segments. The
+  menu of the "Default segment" button takes you back to the default, and so does a click on the dashboard in Matomo's
+  menu. An address without a segment opens with the default.
+  - Matomo writes the segment at the top into the address: a bookmark made while the default was at the top keeps that
+    segment, even if you change the default later.
+  - If the same segment is at the top already when you open the link in that tab, or another dashboard opened in that tab
+    has it as its default, the link looks like a click in the menu, and the default applies.
+  - Every Matomo user has dashboards of their own: a colleague who opens your link sees their own dashboard with the
+    segment.
 - The segment you had before a dashboard with a default is remembered per browser tab. Opening such a dashboard from a
   bookmark in a new tab has nothing to come back to: the default then stays at the top after you leave.
 - Planned: bulk segment assignment.
@@ -181,6 +193,8 @@ The same line in the section `[FeinwerkMarketplaceConnector]` hides it for all F
 
 - The plugin stores only what you choose in its controls: per Matomo user, dashboard and website the segment and time
   range of a widget and the default segment of the dashboard. It stores no visitor data of its own.
+- In your browser the plugin keeps the segment at the top and the one to come back to until you close the tab, and a
+  note of the dashboards you opened from the menu in a new tab (it counts for two minutes). It sets no cookies.
 - Nothing leaves your Matomo: the plugin loads nothing from other servers, sends no data anywhere and shows no
   advertising or feedback questions.
 - Removing a dashboard, a website or a Matomo user removes the settings that belong to it. Uninstalling the plugin
