@@ -131,8 +131,10 @@ class Controller extends \Piwik\Plugin\Controller
      * [{definition, name, login, shared, deleted}, ...]: `login` who made it and `shared` whether it is visible to all
      * users (the menus group and mark other users' segments as Matomo's segment selector does), then the segments
      * deleted in Matomo's editor that the user's widgets or defaults on this site still use and the user could see, with
-     * `deleted` true (the widget says so), unless a saved segment has the same conditions. Routed through this controller (not a direct module=API call) so
-     * it runs in the authenticated UI session instead of as the anonymous user.
+     * `deleted` true (the widget says so), unless a saved segment has the same conditions. On a website without segments
+     * of its own the ready-made ones the user may create follow, with their key as `starter` (and as `deleted`: the script
+     * of an earlier version in a tab still open knows no `starter` and offers no deleted ones). Routed through this
+     * controller (not a direct module=API call) so it runs in the authenticated UI session instead of as the anonymous user.
      */
     public function getSegments()
     {
@@ -145,6 +147,7 @@ class Controller extends \Piwik\Plugin\Controller
             $known[(string) $segment['definition']] = true;
             $result[] = self::segmentEntry($segment, false);
         }
+        $starters = (new StarterSegments())->missing($idSite, array_column($result, 'definition'));
         foreach ($this->deletedSegments($idSite) as $segment) {
             if (isset($known[(string) $segment['definition']])) {
                 continue;
@@ -152,9 +155,31 @@ class Controller extends \Piwik\Plugin\Controller
             $known[(string) $segment['definition']] = true;
             $result[] = self::segmentEntry($segment, true);
         }
+        foreach ($starters as $starter) {
+            $result[] = array('definition' => $starter['definition'], 'name' => $starter['name'], 'starter' => $starter['key'], 'deleted' => true);
+        }
 
         Json::sendHeaderJSON();
         return json_encode($result);
+    }
+
+    /**
+     * Creates a ready-made segment for the website and returns it as an entry of getSegments(), with `later` true where
+     * its figures come with the next archiving run only.
+     */
+    public function createStarterSegment()
+    {
+        $this->checkTokenInUrl();
+        Piwik::checkUserIsNotAnonymous();
+
+        $request = Request::fromRequest();
+        $created = (new StarterSegments())->create(
+            $request->getIntegerParameter('idSite', 0),
+            $request->getStringParameter('starterKey', '')
+        );
+
+        Json::sendHeaderJSON();
+        return json_encode(self::segmentEntry($created['segment'], false) + array('later' => $created['later']));
     }
 
     private static function segmentEntry(array $segment, bool $deleted): array

@@ -21,10 +21,13 @@ report table its own, so a single dashboard can compare audiences and periods si
 
 - **A segment per widget:** open the segment menu in the widget header and choose any saved segment of the website.
   A search field helps with long lists, and "New segment" opens Matomo's segment editor.
-- **A time range per widget:** give a widget a period of its own: today, yesterday, the last 7 or 30 days, this week,
-  this month or this year, independent of the date chosen for the dashboard.
-- **The same report twice:** the copy symbol next to a segment in the menu adds a copy of the widget with that segment
-  right below it, for example mobile visitors next to all visits.
+- **Ready-made segments to start with:** a website without saved segments offers mobile visitors, returning visitors,
+  visitors from search engines and, from Matomo 5.5 on, visitors from AI assistants. One click creates the segment in
+  Matomo and uses it.
+- **A time range per widget:** give a widget a period of its own: today, yesterday, the last 7, 30 or 90 days, this or
+  last week, month or year, independent of the date chosen for the dashboard.
+- **The same report twice:** the copy symbol next to a segment or a time range in the menu adds a copy of the widget with
+  it right below, for example mobile visitors next to all visits or last month next to this month.
 - **One default for the whole dashboard:** a segment chosen with the "Default segment" button in the bar at the top,
   next to the date, filters the entire dashboard. Single widgets can keep a segment of their own or show all data.
 - **Always visible:** a small bar under the widget title shows the active segment and time range; "×" removes them.
@@ -54,11 +57,11 @@ Documentation: [plugins.feinwerk.io](https://plugins.feinwerk.io/en/plugins/Fein
 - **Three states per widget**: inherit the default · a specific segment · **No segment (all data)**,
   which wins even over the default segment.
 - **Per instance**: the *same* widget can appear twice on a dashboard with *different* segments
-  (useful for side‑by‑side comparison).
+  or time ranges (useful for side‑by‑side comparison).
 - **Per site**: segments are chosen and applied separately for each site; only the current site's
   saved segments are offered and applied.
 - **Per‑widget time range**: optionally give a widget its own period/date (e.g. *Last 30 days* or
-  *Yesterday*) independent of the dashboard's range.
+  *Last month*) independent of the dashboard's range.
 - A small **bar under the widget header** shows the active segment and time range, each with a **×**
   to remove it (back to the segment / the time range of the dashboard).
 
@@ -82,8 +85,11 @@ plugin, so Matomo updates keep working:
   follow; a widget whose segment was deleted says so ("Mobile visits (deleted)").
 - Matomo's "Copy dashboard to user" takes the segments, time ranges and default segment of the dashboard along.
 
-To create a **new** segment (e.g. *AI Referrer*), use Matomo's normal segment editor once; it then
-appears in the per‑widget picker.
+To create a **new** segment, use Matomo's normal segment editor ("New segment" in the menu opens it); it then appears
+in the per‑widget picker. On a website without saved segments the menus also offer ready-made ones, for users who may
+create segments. A click creates the segment for this website as your own; you can change, share or delete it in
+Matomo's segment editor like any other. Where Matomo computes reports by cron job only, its numbers appear after the
+next run; until then Matomo says so at the top of the page.
 
 ## Requirements
 
@@ -137,7 +143,8 @@ dashboard again):
     index.php?module=API&method=FeinwerkDashboardSegment.setWidgetSegment&idDashboard=1&idSite=1&widgetUniqueId=imwtkmv6645rkow&segment=deviceType%3D%3Dsmartphone&format=json&token_auth=...
 
 Give a widget a time range of its own (`period` day, week, month, year or range; `date` today, yesterday or
-YYYY-MM-DD, for range lastN, previousN or two dates separated by a comma; an empty `period` removes it):
+YYYY-MM-DD, also lastWeek for week, lastMonth for month and lastYear for year, for range lastN, previousN or two dates
+separated by a comma; an empty `period` removes it):
 
     index.php?module=API&method=FeinwerkDashboardSegment.setWidgetPeriod&idDashboard=1&idSite=1&widgetUniqueId=imwtkmv6645rkow&period=range&date=last30&format=json&token_auth=...
 
@@ -147,7 +154,7 @@ Set the segment a dashboard opens with (`__none__` for all data, an empty value 
 
 Invalid periods, dates and widget ids answer with HTTP 400 and name the parameter and the allowed forms; a setting that
 belongs to another user answers with HTTP 409. The saved segments to choose from come from Matomo's own
-`SegmentEditor.getAll`, the dashboards with their widgets from `Dashboard.getDashboards`; add `filter_limit=-1` to both
+`SegmentEditor.getAll` (`SegmentEditor.add` creates one), the dashboards with their widgets from `Dashboard.getDashboards`; add `filter_limit=-1` to both
 calls, because Matomo otherwise returns only the first 100 entries of a list.
 
 ## Known limitations / roadmap
@@ -198,12 +205,13 @@ The same line in the section `[FeinwerkMarketplaceConnector]` hides it for all F
 - The plugin stores only what you choose in its controls: per Matomo user, dashboard and website the segment and time
   range of a widget and the default segment of the dashboard. It stores no visitor data of its own.
 - In your browser the plugin keeps the segment at the top and the one to come back to until you close the tab, and a
-  note of the dashboards you opened from the menu in a new tab (it counts for two minutes). It sets no cookies.
+  note of the dashboards you opened from the menu in a new tab (it counts for two minutes). When the page loads again
+  after a ready-made segment became the default, a notice waits there for that moment. It sets no cookies.
 - On its own the plugin loads nothing from other servers and sends no data anywhere, and it shows no advertising or
   feedback questions on the dashboard. Only if you install the Feinwerk Connector from its page in the administration
   does Matomo download it from the Matomo Marketplace.
 - Removing a dashboard, a website or a Matomo user removes the settings that belong to it. Uninstalling the plugin
-  removes its table.
+  removes its table. Segments created with one click are ordinary Matomo segments of yours and stay.
 
 ## License
 
