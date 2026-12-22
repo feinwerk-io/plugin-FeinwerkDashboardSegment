@@ -1,7 +1,7 @@
 {
     "name": "FeinwerkDashboardSegment",
-    "version": "6.3.0",
-    "description": "Give every dashboard widget its own segment and time range, plus one default segment for the whole dashboard. Compare audiences side by side.",
+    "version": "6.4.0",
+    "description": "Give every report table on your dashboard its own segment and time range. One default segment filters the whole dashboard, graphs and real-time widgets included.",
     "keywords": [
         "dashboard",
         "segment",

@@ -11,7 +11,7 @@ namespace Piwik\Plugins\FeinwerkDashboardSegment;
 
 use Piwik\Common;
 use Piwik\Db;
-use Piwik\Notification;
+use Piwik\Log;
 use Piwik\Piwik;
 use Piwik\Plugin;
 use Piwik\Plugins\UsersManager\Model as UsersModel;
@@ -26,8 +26,11 @@ class FeinwerkDashboardSegment extends Plugin
             'Translate.getClientSideTranslationKeys' => 'getClientSideTranslationKeys',
             'Db.getTablesInstalled'                  => 'getTablesInstalled',
             'UsersManager.deleteUser'                => 'deleteUser',
+            'UsersManager.addUser.end'               => 'onUserCreated',
+            'UsersManager.inviteUser.end'            => 'onUserCreated',
             'SitesManager.deleteSite.end'            => 'deleteSite',
-            'Controller.CoreHome.index'              => 'notifySharingMoved',
+            // after the other listeners: one of them may still refuse the change
+            'SegmentEditor.update'                   => array('function' => 'onSegmentUpdate', 'after' => true),
             'PluginManager.pluginActivated'          => 'onPluginActivated',
             // after Matomo's own segment selector, which uses the same event
             'Template.nextToCalendar'                => array('function' => 'renderTopControlSlot', 'after' => true),
@@ -37,52 +40,6 @@ class FeinwerkDashboardSegment extends Plugin
             'API.Dashboard.createNewDashboardForUser.end' => 'onDashboardCreated',
             'API.Dashboard.copyDashboardToUser.end'       => 'onDashboardCopied',
         );
-    }
-
-    /**
-     * Hint for super users: dashboards were shared with the old built-in feature, but the new
-     * FeinwerkDashboardSharing plugin is not active. Never allowed to break page rendering.
-     */
-    public function notifySharingMoved()
-    {
-        try {
-            if (!Piwik::hasUserSuperUserAccess()) {
-                return;
-            }
-            $manager = Plugin\Manager::getInstance();
-            if ($manager->isPluginActivated('FeinwerkDashboardSharing')) {
-                return;
-            }
-            try {
-                $count = (int) Db::fetchOne('SELECT COUNT(*) FROM ' . Common::prefixTable('shared_dashboard'));
-            } catch (\Exception $e) {
-                $count = 0; // table does not exist (fresh install)
-            }
-            $key = self::sharingNotice(false, $manager->isPluginInstalled('FeinwerkDashboardSharing'), $count);
-            if ($key === null) {
-                return;
-            }
-            $notification = new Notification(Piwik::translate($key));
-            $notification->context = Notification::CONTEXT_INFO;
-            $notification->type = Notification::TYPE_PERSISTENT;
-            $notification->flags = Notification::FLAG_CLEAR;
-            Notification\Manager::notify('FeinwerkDashboardSegment_SharingMoved', $notification);
-        } catch (\Throwable $e) {
-            // A hint must never prevent the UI from loading.
-        }
-    }
-
-    /**
-     * Which hint the super user gets about dashboard sharing (translation key), null for none. Pure.
-     * Installed but not active (e.g. switched off by Matomo during an update): activate it. Not installed: install it.
-     */
-    public static function sharingNotice(bool $sharingActivated, bool $sharingInstalled, int $shares): ?string
-    {
-        if ($sharingActivated || $shares < 1) {
-            return null;
-        }
-
-        return $sharingInstalled ? 'FeinwerkDashboardSegment_SharingInactiveNotice' : 'FeinwerkDashboardSegment_SharingMovedNotice';
     }
 
     /**
@@ -126,11 +83,14 @@ class FeinwerkDashboardSegment extends Plugin
         $keys[] = 'FeinwerkDashboardSegment_RemovePeriod';
         $keys[] = 'FeinwerkDashboardSegment_NoMatchingSegment';
         $keys[] = 'FeinwerkDashboardSegment_NoSavedSegments';
+        $keys[] = 'FeinwerkDashboardSegment_SegmentsNotLoaded';
+        $keys[] = 'FeinwerkDashboardSegment_DeletedSegment';
         $keys[] = 'FeinwerkDashboardSegment_DashboardSegmentButtonShort';
         $keys[] = 'FeinwerkDashboardSegment_AddCopyWithSegment';
         $keys[] = 'FeinwerkDashboardSegment_CopyWithThisSegment';
         $keys[] = 'FeinwerkDashboardSegment_SegmentAtTop';
-        $keys[] = 'FeinwerkDashboardSegment_BackToDefault';
+        $keys[] = 'FeinwerkDashboardSegment_BackToSegment';
+        $keys[] = 'FeinwerkDashboardSegment_CopyAddedFollowing';
         $keys[] = 'SegmentEditor_DefaultAllVisits';
         $keys[] = 'FeinwerkDashboardSegment_SegmentForCopy';
         $keys[] = 'FeinwerkDashboardSegment_NewSegmentForWidget';
@@ -157,7 +117,6 @@ class FeinwerkDashboardSegment extends Plugin
 
     public function install()
     {
-        (new PredecessorTakeover())->migrateData();
         (new Dao\WidgetSettings())->install();
     }
 
@@ -178,23 +137,52 @@ class FeinwerkDashboardSegment extends Plugin
     }
 
     /**
-     * The deleted user's overrides. The event may carry the login in another case than the stored one, and the table may
-     * match another user's login as well: delete the rows stored exactly under this login, or under a login that resolves
-     * to no Matomo user (anymore) or to the deleted user; rows of a login that resolves to another existing user stay.
+     * The overrides stored under a login, when its user is deleted (and when a new user of that login is created). The
+     * event may carry the login in another case than the stored one, and the table may match another user's login as
+     * well: delete the rows stored exactly under this login, or under a login that resolves to no Matomo user (anymore)
+     * or to this user; rows of a login that resolves to another existing user stay.
      */
     public function deleteUser($userLogin)
     {
-        $userLogin = (string) $userLogin;
-        $dao = $this->getWidgetSettingsDao();
-        foreach ($dao->storedLoginsMatching($userLogin) as $stored) {
-            if ($stored === $userLogin) {
-                $dao->deleteAllForUser($stored);
-                continue;
+        $this->quietly('delete the settings of user ' . $userLogin, function () use ($userLogin) {
+            $userLogin = (string) $userLogin;
+            $dao = $this->getWidgetSettingsDao();
+            foreach ($dao->storedLoginsMatching($userLogin) as $stored) {
+                if ($stored === $userLogin) {
+                    $dao->deleteAllForUser($stored);
+                    continue;
+                }
+                // another spelling the table matches: its rows go only if it is no user (anymore) or the deleted user
+                $canonical = $this->canonicalLogin($stored);
+                if ($canonical === '' || $canonical === $userLogin) {
+                    $dao->deleteAllForUser($stored);
+                }
             }
-            // another spelling the table matches: its rows go only if it is no user (anymore) or the deleted user
-            $canonical = $this->canonicalLogin($stored);
-            if ($canonical === '' || $canonical === $userLogin) {
-                $dao->deleteAllForUser($stored);
+        });
+    }
+
+    /**
+     * A new user (added or invited) starts without settings: rows left under the login, by a user deleted while this
+     * plugin was not active, would otherwise reach the new user's dashboards.
+     */
+    public function onUserCreated($userLogin)
+    {
+        $this->deleteUser($userLogin);
+    }
+
+    /**
+     * Runs a cleanup in one of Matomo's own actions (deleting a user or a website, a dashboard action). A failure is
+     * logged and never turns that action into an error.
+     */
+    private function quietly(string $what, callable $cleanup): void
+    {
+        try {
+            $cleanup();
+        } catch (\Throwable $e) {
+            try {
+                Log::warning('FeinwerkDashboardSegment: could not ' . $what . ': ' . $e->getMessage());
+            } catch (\Throwable $logFailed) {
+                // not even the log works: the action itself still goes on
             }
         }
     }
@@ -208,8 +196,11 @@ class FeinwerkDashboardSegment extends Plugin
         $fromLogin = $this->resolveLogin($fromLogin);
         $toLogin = $this->resolveLogin($toLogin);
         $dao = $this->getWidgetSettingsDao();
-        $dao->deleteForDashboard($toLogin, $toIdDashboard);  // re-sync: replace the target's overrides
-        $dao->copyForDashboard($fromLogin, $fromIdDashboard, $toLogin, $toIdDashboard);
+        // Dashboard Sharing syncs a copy on every visit: an unchanged copy costs two reads, no write
+        if ($dao->sameOverrides($fromLogin, $fromIdDashboard, $toLogin, $toIdDashboard)) {
+            return;
+        }
+        $dao->replaceForDashboard($fromLogin, $fromIdDashboard, $toLogin, $toIdDashboard); // re-sync
     }
 
     /** Posted by FeinwerkDashboardSharing when a linked dashboard goes away. */
@@ -236,11 +227,31 @@ class FeinwerkDashboardSegment extends Plugin
         $this->deleteOverridesOf(isset($parameters['login']) ? $this->resolveLogin($parameters['login']) : '', $returnedValue);
     }
 
-    /** "Copy dashboard to user" creates a dashboard for that user: as onDashboardCreated(). */
+    /**
+     * "Copy dashboard to user" creates a dashboard for that user from the caller's dashboard: its segments, time ranges and
+     * default segment go along (on every website). Where that copy is refused, the new dashboard still starts without
+     * rows left under its id, as in onDashboardCreated().
+     */
     public function onDashboardCopied(&$returnedValue, $extraInfo)
     {
         $parameters = isset($extraInfo['parameters']) ? $extraInfo['parameters'] : array();
-        $this->deleteOverridesOf(isset($parameters['copyToUser']) ? $this->resolveLogin($parameters['copyToUser']) : '', $returnedValue);
+        $toLogin = isset($parameters['copyToUser']) ? $this->resolveLogin($parameters['copyToUser']) : '';
+        $toId = (int) $returnedValue;
+        $fromId = isset($parameters['idDashboard']) ? (int) $parameters['idDashboard'] : 0;
+        if ($toLogin === '' || $toId < 1) {
+            return;
+        }
+        $copied = false;
+        if ($fromId > 0) {
+            // where it is refused, the dashboard itself is copied and only the leftovers go
+            $this->quietly('copy the segments and time ranges to the dashboard copied to another user', function () use ($fromId, $toLogin, $toId, &$copied) {
+                $this->getWidgetSettingsDao()->replaceForDashboard($this->getCurrentLogin(), $fromId, $toLogin, $toId);
+                $copied = true;
+            });
+        }
+        if (!$copied) {
+            $this->deleteOverridesOf($toLogin, $toId);
+        }
     }
 
     private function deleteOverridesOf($login, $idDashboard)
@@ -249,7 +260,91 @@ class FeinwerkDashboardSegment extends Plugin
         if ($login === '' || $login === null || $idDashboard < 1) {
             return;
         }
-        $this->getWidgetSettingsDao()->deleteForDashboard($login, $idDashboard);
+        $this->quietly('delete the settings of dashboard ' . $idDashboard, function () use ($login, $idDashboard) {
+            $this->getWidgetSettingsDao()->deleteForDashboard($login, $idDashboard);
+        });
+    }
+
+    /**
+     * A saved segment's conditions are changed in Matomo's segment editor (the event comes before the change is
+     * stored): the widgets and defaults that use the old conditions follow, only for users who can pick the segment
+     * before and after the change (all users while it stays shared, else its owner and the super users) and only on the
+     * website where it is offered before and after (on every website only while it stays on all of them, nowhere when it
+     * moves from one website to another). A user who can also pick another saved segment with the old conditions keeps
+     * their rows, since they may mean that one: everyone where it is shared, else its owner and the super users. Never
+     * stops the segment editor.
+     *
+     * @param int $idSegment
+     * @param array $bind the values Matomo is about to store (`definition` among them)
+     */
+    public function onSegmentUpdate($idSegment, $bind)
+    {
+        $this->quietly('follow the changed segment ' . $idSegment, function () use ($idSegment, $bind) {
+            $old = $this->savedSegment((int) $idSegment);
+            if (!is_array($old) || !is_array($bind) || !isset($bind['definition'])) {
+                return;
+            }
+            $from = (string) $old['definition'];
+            $to = (string) $bind['definition'];
+            if ($from === $to || $to === '') {
+                return;
+            }
+            $sharedBefore = (int) $old['enable_all_users'] === 1;
+            $sharedAfter = array_key_exists('enable_all_users', $bind) ? (int) $bind['enable_all_users'] === 1 : $sharedBefore;
+            $siteBefore = (int) $old['enable_only_idsite']; // 0: every website
+            $siteAfter = array_key_exists('enable_only_idsite', $bind) ? (int) $bind['enable_only_idsite'] : $siteBefore;
+            if ($siteBefore !== 0 && $siteAfter !== 0 && $siteBefore !== $siteAfter) {
+                return;
+            }
+            $idSite = $siteBefore !== 0 ? $siteBefore : $siteAfter;
+
+            $keep = array(); // owners of another saved segment with the old conditions
+            foreach ($this->otherSavedSegmentsWithDefinition($from, (int) $idSegment, $idSite) as $other) {
+                if ((int) $other['enable_all_users'] === 1) {
+                    return;
+                }
+                $keep[] = (string) $other['login'];
+            }
+            $everyone = $sharedBefore && $sharedAfter;
+            $superUsers = !$everyone || $keep ? $this->superUserLogins() : array();
+            if ($keep) {
+                $keep = array_values(array_unique(array_merge($keep, $superUsers)));
+            }
+            $logins = $everyone ? null : array_values(array_unique(array_merge(array((string) $old['login']), $superUsers)));
+            $this->getWidgetSettingsDao()->followDefinition($from, $to, $logins, $idSite, $keep);
+        });
+    }
+
+    /** Test seam: Matomo's stored segment (login, definition, enable_all_users, enable_only_idsite), false if none. */
+    protected function savedSegment($idSegment)
+    {
+        return Db::fetchRow(
+            'SELECT `login`, `definition`, `enable_all_users`, `enable_only_idsite` FROM ' . Common::prefixTable('segment')
+            . ' WHERE `idsegment` = ? AND `deleted` = 0',
+            array($idSegment)
+        );
+    }
+
+    /**
+     * Test seam: the other saved segments (not deleted) with these conditions that are offered on this website (0: on any).
+     *
+     * @return array<int,array<string,mixed>> login, enable_all_users
+     */
+    protected function otherSavedSegmentsWithDefinition($definition, $idSegment, $idSite)
+    {
+        return Db::fetchAll(
+            'SELECT `login`, `enable_all_users` FROM ' . Common::prefixTable('segment')
+            . ' WHERE `definition` = ? AND `deleted` = 0 AND `idsegment` <> ? AND (? = 0 OR `enable_only_idsite` IN (0, ?))',
+            array($definition, $idSegment, $idSite, $idSite)
+        );
+    }
+
+    /** Test seam: the logins with super user access. */
+    protected function superUserLogins()
+    {
+        return array_map(static function ($user) {
+            return (string) $user['login'];
+        }, (new UsersModel())->getUsersHavingSuperUserAccess());
     }
 
     /** Test seam: lets unit tests substitute a fake DAO. */
@@ -306,6 +401,8 @@ class FeinwerkDashboardSegment extends Plugin
      */
     public function deleteSite($idSite)
     {
-        (new Dao\WidgetSettings())->deleteForSite($idSite);
+        $this->quietly('delete the settings of website ' . $idSite, function () use ($idSite) {
+            $this->getWidgetSettingsDao()->deleteForSite($idSite);
+        });
     }
 }

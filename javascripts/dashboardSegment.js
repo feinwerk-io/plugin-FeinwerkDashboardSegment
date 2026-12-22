@@ -34,11 +34,15 @@
         PERIOD_PRESETS.forEach(function (p) { if (p.key === key) { found = p; } });
         return found;
     }
-    // "Last 30 days: from ... to ..." for the chip's tooltip (presets count from today). Matomo's
-    // own period helpers (site time zone); '' where they are missing.
-    function presetRangeText(preset) {
+    // A widget's own time range outside the menu (set through the API, for example a fixed month): the menu shows it as
+    // the current choice under this key
+    var OWN_PERIOD = '__own__';
+
+    // "from ... to ..." for the chip's tooltip (presets count from today). Matomo's own period helpers (site time zone);
+    // '' where they are missing or cannot read the time range.
+    function rangeText(period, date) {
         try {
-            var range = window.CoreHome.Periods.parse(preset.period, preset.date).getDateRange();
+            var range = window.CoreHome.Periods.parse(period, date).getDateRange();
             var lang = (window.piwik && window.piwik.language) || undefined;
             var fmt = function (d) { return d.toLocaleDateString(lang, { year: 'numeric', month: 'short', day: 'numeric' }); };
             if (range[0].getTime() === range[1].getTime()) { return fmt(range[0]); }
@@ -62,7 +66,10 @@
         wrapped: false,
         segments: null,
         baselineSegment: null, // encoded global segment the user had before we first drove it (restore target)
-        appliedSegment: null   // encoded global segment we last set for a dashboard default (null = we drive nothing)
+        appliedSegment: null,  // encoded global segment we last set for a dashboard default (null = we drive nothing)
+        // tells Feinwerk Dashboard Sharing that a sync of a copy needs no new drawing for this plugin (fwsh:synced with
+        // redrawn false is handled), so a copy can be synced on every visit
+        syncWithoutRedraw: true
     };
 
     // Current dashboard id from the URL hash (category `Dashboard_Dashboard`, the id is the `subcategory`). null on
@@ -155,12 +162,7 @@
         var id = instanceIdOf(widget);
         if (!id) {
             id = newInstanceId();
-            if (typeof widget.setParameters === 'function') {
-                widget.setParameters({ dsSegId: id });
-            } else {
-                widget.element.trigger('setParameters.dashboardWidget', [{ dsSegId: id }]);
-                if (widget.widgetParameters) { widget.widgetParameters.dsSegId = id; }
-            }
+            widget.setParameters({ dsSegId: id });
         }
         widget.element.attr('data-ds-segid', id);
         return id;
@@ -174,13 +176,12 @@
         }
     }
 
-    // Apply a resolved segment action to an outgoing params object. `own`: the widget's own override, not the default.
-    // The dashboard default reaches the widgets through the segment at the top (syncGlobalSegmentForDashboard), like
-    // graphs and Live!, so a segment the user picks at the top during the visit wins for every widget (README); only a
-    // widget's own setting changes its request.
-    function applyAction(params, action, own) {
+    // A widget's own segment setting on an outgoing params object. The dashboard default reaches the widgets through the
+    // segment at the top (syncGlobalSegmentForDashboard), like graphs and Live!, so a segment the user picks at the top
+    // during the visit wins for every widget (README); only a widget's own setting changes its request.
+    function applyAction(params, action) {
         delete params[NO_SEGMENT_PARAM];
-        if (!action || !own) { return; }
+        if (!action) { return; }
         if (action.action === 'remove') {
             // Matomo's ajaxHelper fills a missing or empty segment with the page's one. An explicit empty segment is
             // kept since Matomo 5.14; the marker makes installNoSegmentDefault() keep it on every version. Matomo copies
@@ -224,21 +225,10 @@
             ? this.settings.widgets[instanceId] : null;
     };
 
-    // Effective segment action: instance override wins, else dashboard default, else inherit.
-    FeinwerkDashboardSegment.actionFor = function (instanceId) {
-        var e = this.entryFor(instanceId);
-        if (e && e.segment) { return e.segment; }
-        return this.settings.defaultAction; // may be null => inherit
-    };
-
     // Effective period override for an instance: {period,date} or null (inherit dashboard range).
     FeinwerkDashboardSegment.periodFor = function (instanceId) {
         var e = this.entryFor(instanceId);
         return (e && e.period) || null;
-    };
-
-    FeinwerkDashboardSegment.hasAnySettings = function () {
-        return !!(this.settings.defaultAction || Object.keys(this.settings.widgets).length);
     };
 
     // Stored raw segment value for the picker ('' = inherit, NONE, or a definition).
@@ -259,12 +249,34 @@
         return '';
     };
 
-    // Period preset key currently active for the picker ('' = inherit).
+    // The choice the time range menu marks: a preset key, OWN_PERIOD for a time range outside the menu, '' = inherit.
     FeinwerkDashboardSegment.currentPeriodKey = function (instanceId) {
         var p = this.periodFor(instanceId);
-        if (!p) { return ''; }
+        if (!p || !p.period) { return ''; }
         var preset = presetForStored(p.period, p.date);
-        return preset ? preset.key : '';
+        return preset ? preset.key : OWN_PERIOD;
+    };
+
+    // What a widget's chip shows for its own time range: { label, dates } with the menu's text for a preset, Matomo's own
+    // text for another time range ("November 2026"), the stored values where Matomo cannot read them; null without one.
+    FeinwerkDashboardSegment.periodShown = function (instanceId) {
+        var p = this.periodFor(instanceId);
+        if (!p || !p.period) { return null; }
+        var preset = presetForStored(p.period, p.date);
+        if (preset) { return { label: _pk_translate(preset.label), dates: rangeText(p.period, p.date) }; }
+        var label = '';
+        try { label = String(window.CoreHome.Periods.parse(p.period, p.date).getPrettyString() || ''); } catch (e) { label = ''; }
+        return label ? { label: label, dates: rangeText(p.period, p.date) } : { label: p.period + ' ' + p.date, dates: '' };
+    };
+
+    // The rows of a widget's time range menu: "Use dashboard time range", the widget's own time range where it is not a
+    // preset (marked as the current choice), then the presets.
+    FeinwerkDashboardSegment.periodItems = function (current, instanceId) {
+        var items = [{ label: _pk_translate('FeinwerkDashboardSegment_InheritPeriod'), value: '' }];
+        var shown = current === OWN_PERIOD ? this.periodShown(instanceId) : null;
+        if (shown) { items.push({ label: shown.label, value: OWN_PERIOD, title: shown.dates ? shown.label + '\n' + shown.dates : '' }); }
+        PERIOD_PRESETS.forEach(function (p) { items.push({ label: _pk_translate(p.label), value: p.key }); });
+        return items;
     };
 
     // ---- core wrapper -----------------------------------------------------------------------
@@ -432,14 +444,22 @@
                 params = window.$.extend({}, widgetParameters);
                 delete params.dsSegId;
                 var entry = self.entryFor(instanceId);
-                applyAction(params, self.actionFor(instanceId), !!(entry && entry.segment));
+                applyAction(params, entry && entry.segment);
                 var p = self.periodFor(instanceId);
-                if (p && p.period) { params.period = p.period; params.date = p.date; }
+                if (p && p.period) {
+                    params.period = p.period;
+                    params.date = p.date;
+                    // a comparison of periods at the top belongs to the time range of the page: with a range of its own the
+                    // widget would show, for example, 30 days against one day
+                    delete params.comparePeriods;
+                    delete params.compareDates;
+                }
             } catch (e) {
                 params = widgetParameters; // fall back to the original on any error
                 if (window.console) { window.console.error('FeinwerkDashboardSegment override failed', e); }
             }
-            return original.call(this, widgetUniqueId, params, onLoaded, onError);
+            var callbacks = newestOnly(instanceId, onLoaded, onError);
+            return original.call(this, widgetUniqueId, params, callbacks[0], callbacks[1]);
         };
         this.wrapped = true;
     };
@@ -543,6 +563,7 @@
     // Remembers the segment at the top for the next change of the address, per browser tab also for the next page load.
     // An address without a page is only a step: Matomo adds the first page itself.
     var TAB_TOP = 'fwdsTabTop';
+    var tabTopWritten = null; // what this page wrote there last
 
     function pageName() { return currentIdSite() + '|' + currentDashboardId(); }
 
@@ -550,8 +571,11 @@
         if (forgetTopForSegmentLink(window.location && window.location.hash)
             || !addressParam('category') || !addressParam('subcategory')) { return; }
         topBefore = pageSegment();
+        var note = JSON.stringify({ page: pageName(), top: topBefore, own: pickedOnDashboard || linkedEntry });
+        if (note === tabTopWritten) { return; }
         try {
-            window.sessionStorage.setItem(TAB_TOP, JSON.stringify({ page: pageName(), top: topBefore, own: pickedOnDashboard || linkedEntry }));
+            window.sessionStorage.setItem(TAB_TOP, note);
+            tabTopWritten = note;
         } catch (e) {
             // in memory only
         }
@@ -758,13 +782,6 @@
             mu.updateHash(window.$.extend({}, hashParams(), { segment: value }));
             return true;
         }
-        // Fallback when MatomoUrl is unavailable: the heavier full-reload idiom (broadcast).
-        var b = window.broadcast;
-        if (b && typeof b.propagateNewPage === 'function') {
-            b.propagateNewPage('segment=' + encodeURIComponent(value), true, undefined,
-                ['compareSegments', 'comparePeriods', 'compareDates']);
-            return true;
-        }
         return false;
     }
 
@@ -951,7 +968,9 @@
         });
     };
 
-    // `callback` runs only for the newest read; a newer one runs its own. A lost read is tried once more.
+    // `callback` runs only for the newest read; a newer one runs its own. A lost read is tried once more. Where a later read
+    // of the same dashboard fails (after a sync), the settings applied before stay: without them its widgets would show
+    // unfiltered data.
     FeinwerkDashboardSegment.fetchSettings = function (callback, again) {
         var self = this;
         var promise = this.fetchSettingsPromise();
@@ -961,51 +980,207 @@
         }, function (xhr) {
             if (read !== settingsRead) { return; }
             if (lostRequest(xhr) && !again) { self.fetchSettings(callback, true); return; }
-            self.settings = { widgets: {}, defaultAction: null };
+            if (entryApplied !== dashboardEntry) { self.settings = { widgets: {}, defaultAction: null }; }
             if (callback) { callback(); }
         });
     };
 
-    // Callbacks waiting for the list request on its way: every widget asks for the list, one request answers them all.
+    // The saved segments of the website, read once per page: the website changes only with a new page, and so does the
+    // user's own part of the list (Matomo's segment editor loads the page again after a save, a change or a delete). Every
+    // widget asks for it, one request answers them all. Where the settings use conditions the list does not know (another
+    // user made the segment meanwhile), it is read once more; conditions no saved segment has are asked for only once.
     var segmentsWaiting = null;
+    var segmentsFailed = false; // the request failed: widgets go on without names, a menu asks once more
+    var askedFor = {};
 
-    // Another dashboard (or site) is entered: the list is read again, and an answer still on its way does not count.
-    function forgetSegments() {
-        FeinwerkDashboardSegment.segments = null;
-        segmentsWaiting = null;
+    // the conditions the settings use, and of those the ones the list lacks and was not asked for yet
+    function usedDefinitions() {
+        var settings = FeinwerkDashboardSegment.settings;
+        return [settings.defaultAction]
+            .concat(Object.keys(settings.widgets).map(function (id) { return settings.widgets[id] && settings.widgets[id].segment; }))
+            .filter(function (a) { return a && a.action === 'set' && a.segment; })
+            .map(function (a) { return a.segment; });
     }
+    function missingDefinitions(segments) {
+        return usedDefinitions().filter(function (d) {
+            return !askedFor['d:' + d] && !segments.some(function (s) { return s.definition === d; });
+        });
+    }
+    function noteAsked(definitions) { definitions.forEach(function (d) { askedFor['d:' + d] = true; }); }
 
-    FeinwerkDashboardSegment.loadSegments = function (callback) {
-        if (this.segments) { callback(this.segments); return; }
+    // `again`: a menu opens; after a failed request it is the moment to try once more
+    FeinwerkDashboardSegment.loadSegments = function (callback, again) {
+        var missing = this.segments ? missingDefinitions(this.segments) : [];
+        if (this.segments && !missing.length) { callback(this.segments); return; }
         if (segmentsWaiting) { segmentsWaiting.push(callback); return; }
+        if (!this.segments && segmentsFailed && !again) { callback([]); return; }
+        noteAsked(missing);
         var self = this;
         var waiting = segmentsWaiting = [callback];
+        var retry = segmentsFailed || missing.length > 0;
         function answer(list) {
             if (segmentsWaiting !== waiting) { return; }
             segmentsWaiting = null;
-            if (list) { self.segments = list; }
+            if (list) {
+                self.segments = list;
+                noteAsked(missingDefinitions(list)); // this answer is fresh: what it lacks is no saved segment
+            }
+            segmentsFailed = !self.segments;
+            if (list && retry) { // the names the bars and the button lacked
+                window.$('[widgetId]').each(function () { refreshBar(window.$(this)); });
+                if (renderDefaultControl) { renderDefaultControl(); }
+            }
             waiting.forEach(function (fn) {
                 try {
-                    fn(list || []);
+                    fn(self.segments || []);
                 } catch (e) {
                     if (window.console) { window.console.error('FeinwerkDashboardSegment segment list', e); }
                 }
             });
         }
         dsAjax('getSegments', {}).then(function (list) {
-            answer((list || []).map(function (s) { return { definition: s.definition, name: s.name }; }));
+            answer((list || []).map(function (s) {
+                return { definition: s.definition, name: s.name, login: s.login, shared: !!s.shared, deleted: !!s.deleted };
+            }));
         }, function () { answer(null); });
     };
 
+    // A saved segment's name; one deleted in Matomo's segment editor that a widget still uses is named as deleted
     FeinwerkDashboardSegment.segmentName = function (definition) {
         var found = null;
-        (this.segments || []).forEach(function (s) { if (s.definition === definition) { found = s.name; } });
-        return found || _pk_translate('FeinwerkDashboardSegment_CustomSegment');
+        (this.segments || []).forEach(function (s) {
+            if (s.definition === definition && (!found || found.deleted)) { found = s; }
+        });
+        if (!found) { return _pk_translate('FeinwerkDashboardSegment_CustomSegment'); }
+        return found.deleted ? _pk_translate('FeinwerkDashboardSegment_DeletedSegment', [found.name]) : found.name;
+    };
+
+    // A segment deleted in Matomo's segment editor that a widget or the default still uses (and no saved segment has its
+    // conditions): its chip and the default button mark it with a symbol, since a long name may be cut short
+    FeinwerkDashboardSegment.isDeletedSegment = function (definition) {
+        var deleted = false;
+        var saved = false;
+        (this.segments || []).forEach(function (s) {
+            if (s.definition === definition) { if (s.deleted) { deleted = true; } else { saved = true; } }
+        });
+        return deleted && !saved;
+    };
+
+    // The rows of a segment menu with the current choice as a ticked row of its own where the menu does not offer it (a
+    // deleted or a custom segment), right under "No segment (all data)", as the time range menu shows its own range;
+    // picking that row changes nothing
+    FeinwerkDashboardSegment.withCurrent = function (items, current) {
+        if (!current || current === NONE || items.some(function (i) { return i.value === current; })) { return items; }
+        // no copy symbol on it: a copy never takes a deleted segment, nor one the menus do not offer
+        return items.slice(0, 2).concat([{ label: this.segmentName(current), value: current, noAction: true }], items.slice(2));
+    };
+
+    // The saved segments as menu rows, grouped as in Matomo's segment selector: the user's own first, then the ones other
+    // users shared (under "Shared with you"; a super user sees them without that heading), then, for super users, other
+    // users' private ones ("Visible to you because you have Super User access"); for super users the tooltip of another
+    // user's segment names its author. Segments deleted in Matomo are never offered. A group starts with { group: heading }.
+    FeinwerkDashboardSegment.segmentItems = function (segments) {
+        var piwik = window.piwik || {};
+        var me = String(piwik.userLogin || '');
+        var superUser = !!piwik.hasSuperUserAccess && piwik.hasSuperUserAccess !== '0';
+        var groups = [[], [], []];
+        (segments || []).forEach(function (s) {
+            if (s.deleted) { return; }
+            var other = s.login !== undefined && s.login !== null && String(s.login) !== me;
+            var item = { label: s.name, value: s.definition };
+            if (other && superUser) {
+                item.title = s.name + ' (' + _pk_translate('General_CreatedByUser', [String(s.login)])
+                    + (s.shared ? '' : ', ' + _pk_translate('SegmentEditor_VisibleToSuperUser')) + ')';
+            }
+            groups[!other ? 0 : (s.shared ? 1 : 2)].push(item);
+        });
+        var items = groups[0];
+        if (groups[1].length) { items = items.concat(superUser ? [] : [{ group: _pk_translate('SegmentEditor_SharedWithYou') }], groups[1]); }
+        if (groups[2].length) { items = items.concat([{ group: _pk_translate('SegmentEditor_VisibleToSuperUser') }], groups[2]); }
+        return items;
+    };
+
+    // What "Use dashboard segment" stands for right now: the segment at the top by its name, "All visits" without one
+    FeinwerkDashboardSegment.topSegmentName = function () {
+        var top = pageSegment();
+        return top ? this.segmentName(savedDefinition(this.segments, top)) : _pk_translate('SegmentEditor_DefaultAllVisits');
+    };
+
+    // The rows of the copy menu: "Use dashboard segment" where the original has a segment of its own (a copy that follows
+    // the dashboard next to a filtered original), "No segment (all data)", then the saved segments
+    FeinwerkDashboardSegment.copyItems = function (instanceId, segments) {
+        var items = this.currentWidgetValue(instanceId)
+            ? [{ label: _pk_translate('FeinwerkDashboardSegment_InheritDefault'), value: '', sub: this.topSegmentName() }] : [];
+        items.push({ label: _pk_translate('FeinwerkDashboardSegment_NoSegment'), value: NONE });
+        return items.concat(this.segmentItems(segments));
+    };
+
+    // The note in the default menu: while no widget on the dashboard has a segment or time range of its own, that single
+    // widgets can have one
+    FeinwerkDashboardSegment.defaultMenuNote = function () {
+        var widgets = this.settings.widgets || {};
+        var any = Object.keys(widgets).some(function (id) { return !!(widgets[id] && (widgets[id].segment || widgets[id].period)); });
+        return any ? null : _pk_translate('FeinwerkDashboardSegment_DashboardSegmentTooltip');
+    };
+
+    // The first row of the default menu while another segment is at the top: back to the default, by its name
+    FeinwerkDashboardSegment.backToLabel = function () {
+        var a = this.settings.defaultAction;
+        var name = a && a.action === 'set' ? this.segmentName(a.segment) : _pk_translate('SegmentEditor_DefaultAllVisits');
+        return _pk_translate('FeinwerkDashboardSegment_BackToSegment', [name]);
     };
 
     FeinwerkDashboardSegment.reloadAllWidgets = function () {
         window.$('[widgetId]').each(function () { reloadWidgetEl(window.$(this)); });
     };
+
+    // The instance ids whose own settings differ between two reads of a dashboard's settings: changed, new and gone ones.
+    function changedWidgets(before, after) {
+        var was = (before && before.widgets) || {};
+        var now = (after && after.widgets) || {};
+        var ids = Object.keys(was).concat(Object.keys(now).filter(function (k) { return !Object.prototype.hasOwnProperty.call(was, k); }));
+        return ids.filter(function (k) { return JSON.stringify(was[k] || null) !== JSON.stringify(now[k] || null); });
+    }
+
+    // A widget element's instance id: the mark the plugin sets, else the widget's own parameters (a widget the plugin
+    // never decorated, for example a graph that got a setting of its own through a sync)
+    function segIdOf(el) {
+        var id = window.$(el).attr('data-ds-segid');
+        if (id) { return id; }
+        var widget = widgetObjectOf(el);
+        return widget ? instanceIdOf(widget) : '';
+    }
+
+    function reloadWidgetsOf(ids) {
+        if (!ids.length) { return; }
+        window.$('[widgetId]').each(function () {
+            if (ids.indexOf(segIdOf(this)) !== -1) { reloadWidgetEl(window.$(this)); }
+        });
+    }
+
+    // The newest load of each widget instance. Matomo writes a widget's answer into it whenever it comes, so the answer of
+    // an older load (for example the first load, still on its way when a sync or a pick loaded the widget again with
+    // other settings) would overwrite the newer one. Loads without an instance id (previews) are left as they are, and so
+    // are those of two widgets with one id (a layout saved while older Matomo 5 versions showed every widget twice): both
+    // need their answer.
+    var newestLoad = {};
+
+    function sharesItsId(instanceId) {
+        var found = 0;
+        window.$('[widgetId]').each(function () { if (segIdOf(this) === instanceId) { found++; } });
+        return found > 1;
+    }
+
+    function newestOnly(instanceId, onLoaded, onError) {
+        if (!instanceId) { return [onLoaded, onError]; }
+        var seq = newestLoad[instanceId] = (newestLoad[instanceId] || 0) + 1;
+        function only(fn) {
+            return typeof fn !== 'function' ? fn : function () {
+                if (newestLoad[instanceId] === seq || sharesItsId(instanceId)) { return fn.apply(this, arguments); }
+            };
+        }
+        return [only(onLoaded), only(onError)];
+    }
 
     // Reload only the widgets that carry a per-instance override. Used on open when no dashboard
     // default is set, so untouched widgets (and their own view settings such as the row count) are
@@ -1013,22 +1188,17 @@
     FeinwerkDashboardSegment.reloadOverriddenWidgets = function () {
         var self = this;
         window.$('[widgetId]').each(function () {
-            var $el = window.$(this);
-            var id = $el.attr('data-ds-segid');
+            var id = segIdOf(this);
             if (id && Object.prototype.hasOwnProperty.call(self.settings.widgets, id)) {
-                reloadWidgetEl($el);
+                reloadWidgetEl(window.$(this));
             }
         });
     };
 
-    // Apply overrides to already-rendered widgets: a dashboard default affects all widgets, else
-    // only the overridden ones need a reload.
+    // Widgets rendered before the settings came: only those with settings of their own need another load (the default
+    // reaches the others through the segment at the top).
     FeinwerkDashboardSegment.applyToRendered = function () {
-        if (this.settings.defaultAction) {
-            this.reloadAllWidgets();
-        } else if (Object.keys(this.settings.widgets).length) {
-            this.reloadOverriddenWidgets();
-        }
+        if (Object.keys(this.settings.widgets).length) { this.reloadOverriddenWidgets(); }
     };
 
     // ---- save -------------------------------------------------------------------------------
@@ -1040,7 +1210,8 @@
     // Where the user has left the dashboard meanwhile, nothing follows (the promise stays open): what the caller would
     // reload belongs to the dashboard left, and reading the settings again would overtake the read of the new one.
     // Except on the same dashboard, left and opened again: its settings may have been read before the save was stored.
-    function saveAndRefetch(action, getParams, postParams) {
+    // quiet: a failed save shows no error notice (the caller goes on without it)
+    function saveAndRefetch(action, getParams, postParams, quiet) {
         var entry = dashboardEntry;
         var context = settingsContext();
         function unlessLeft(result) { return entry === dashboardEntry ? result : new Promise(function () {}); }
@@ -1060,7 +1231,7 @@
                 return unlessLeft(false);
             });
         }, function () {
-            notifySaveError();
+            if (!quiet) { notifySaveError(); }
             return unlessLeft(false);
         });
     }
@@ -1073,13 +1244,24 @@
             { segmentValue: segment });
     };
 
-    FeinwerkDashboardSegment.saveWidgetPeriod = function (instanceId, presetKey) {
+    // `period`: a preset key, a stored time range { period, date } (a copy keeps its original's), or '' to follow the
+    // dashboard's time range again; quiet: no error notice when the save fails
+    FeinwerkDashboardSegment.saveWidgetPeriod = function (instanceId, period, quiet) {
         var id = this.idDashboard;
-        if (id === null || !instanceId) { return window.$.Deferred().resolve(false).promise(); }
-        var preset = presetKey ? presetByKey(presetKey) : null;
+        var p = (period && typeof period === 'object') ? period : (period ? presetByKey(period) : null);
+        if (id === null || !instanceId || (period && !p)) { return window.$.Deferred().resolve(false).promise(); }
         return saveAndRefetch('saveWidgetPeriod',
             { idDashboard: id, idSite: currentIdSite(), widgetUniqueId: instanceId },
-            { periodValue: preset ? preset.period : '', dateValue: preset ? preset.date : '' });
+            { periodValue: p ? p.period : '', dateValue: p ? p.date : '' }, quiet);
+    };
+
+    // A copy of a widget takes the original's own time range along. One the server refuses now (stored before it
+    // checked time ranges, or a period this Matomo no longer offers) is left out without an error notice: the copy is
+    // made without it, as it was before copies took time ranges outside the menu. Resolves true to go on.
+    FeinwerkDashboardSegment.copyTimeRange = function (instanceId, period) {
+        if (!period || !period.period) { return Promise.resolve(true); }
+        return Promise.resolve(this.saveWidgetPeriod(instanceId, { period: period.period, date: period.date }, true))
+            .then(function () { return true; });
     };
 
     FeinwerkDashboardSegment.saveDefault = function (segment) {
@@ -1107,7 +1289,7 @@
     function positionMenu($menu, $anchor, fixed) {
         var rect = fixed && $anchor[0] && $anchor[0].getBoundingClientRect ? $anchor[0].getBoundingClientRect() : null;
         var off = rect ? { top: rect.top, left: rect.left } : $anchor.offset();
-        var top = off.top + $anchor.outerHeight();
+        var top = off.top + $anchor.outerHeight() + 8; // the gap of Matomo's own dropdowns
         var left = off.left;
         try {
             var margin = 8;
@@ -1121,9 +1303,17 @@
             left = off.left;
         }
         $menu.css({ position: rect ? 'fixed' : 'absolute', top: top, left: left });
+        // in a maximised widget the page does not scroll: the menu ends above the window's lower edge (its list scrolls),
+        // never taller than the stylesheet allows
+        if (rect && window.innerHeight) {
+            var cap = parseFloat($menu.css('max-height')) || Infinity;
+            $menu.css('max-height', Math.min(cap, Math.max(160, window.innerHeight - top - 8)) + 'px');
+        }
     }
 
-    // options: { label, heading (a visible first line, optional), headLink (a link under it, [$el], optional), items: [{label, value}], current, search (placeholder and
+    // options: { label, heading (a visible first line, optional), describe (what the menu is about, for screen readers
+    // only, optional), headLink (a first row that is a link, [$el], optional), items: [{label, value, sub (a muted second
+    // line, optional), title (tooltip, optional)} or {group: heading}], current, search (placeholder and
     // label, or null), noMatch, note (a muted line under the list, optional), footers (links under the list, [$el]),
     // onPick(value), rowAction: { icon, title, run(value) } (a symbol at the end of each row with a value, for the mouse;
     // the keyboard and screen readers have the same action as a link under the list) }
@@ -1139,7 +1329,13 @@
         var $none = null;
         var closed = false;
         var footers = options.footers || [];
+        var groups = [];
+        var $into = $list;
+        var group = null;
 
+        // Matomo shows the buttons in a widget's header only while the pointer or the focus is in the widget: they stay
+        // while their menu is open
+        function keepButtons(on) { $opener.closest('.reportHeader__widgetControls, .buttons').toggleClass('fwds-menuOpen', on); }
         function visibleRows() {
             return rows.filter(function ($r) { return $r.css('display') !== 'none'; });
         }
@@ -1154,6 +1350,7 @@
             window.$(document).off('mousedown.dsMenu keydown.dsMenu');
             $menu.remove();
             $opener.attr('aria-expanded', 'false');
+            keepButtons(false);
             if (activeMenu && activeMenu.opener === $opener[0]) { activeMenu = null; }
             if (focusOpener && $opener[0] && typeof $opener[0].focus === 'function') { $opener[0].focus(); }
         }
@@ -1163,14 +1360,25 @@
         }
 
         options.items.forEach(function (it) {
+            if (it.group) { // a heading: the rows after it form a group, as in Matomo's segment selector
+                var groupId = listId + '-g' + groups.length;
+                $into = window.$('<div role="group"></div>').attr('aria-labelledby', groupId)
+                    .append(window.$('<div class="dsMenuGroup" role="presentation"></div>').attr('id', groupId).text(it.group));
+                group = { $el: $into, rows: [] };
+                groups.push(group);
+                $list.append($into);
+                return;
+            }
             var isActive = (it.value === options.current);
             var $r = window.$('<div class="dashboardSegmentItem" role="option" tabindex="-1"></div>')
                 .attr('aria-selected', isActive ? 'true' : 'false')
                 .attr('data-label', String(it.label || '').toLowerCase())
                 .append(window.$('<span class="dsCheck" aria-hidden="true">✓</span>'))
-                .append(window.$('<span class="dsItemLabel"></span>').text(it.label));
+                .append(window.$('<span class="dsItemLabel"></span>').text(it.label)
+                    .append(it.sub ? window.$('<span class="dsItemSub"></span>').text(it.sub) : null));
             if (isActive) { $r.addClass('active'); }
-            if (options.rowAction && it.value) {
+            if (it.title) { $r.attr('title', it.title); }
+            if (options.rowAction && it.value && !it.noAction) {
                 $r.append(window.$('<span class="dsRowAction" aria-hidden="true"></span>')
                     .addClass(options.rowAction.icon)
                     .attr('title', options.rowAction.title)
@@ -1198,12 +1406,15 @@
                 else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(it.value); }
             });
             rows.push($r);
-            $list.append($r);
+            if (group) { group.rows.push($r); }
+            $into.append($r);
         });
 
         var headingId = listId + '-heading';
         if (options.heading) {
             $menu.append(window.$('<div class="dsMenuHeading"></div>').attr('id', headingId).text(options.heading));
+        } else if (options.describe) {
+            $menu.append(window.$('<div class="fwds-srOnly"></div>').attr('id', headingId).text(options.describe));
         }
         if (options.headLink) {
             options.headLink.on('keydown', function (e) {
@@ -1220,7 +1431,7 @@
                 .attr('placeholder', options.search)
                 .attr('aria-label', options.search)
                 .attr('aria-controls', listId);
-            if (options.heading) { $search.attr('aria-describedby', headingId); }
+            if (options.heading || options.describe) { $search.attr('aria-describedby', headingId); }
             $menu.append(window.$('<div class="dsMenuSearchWrap"></div>').append($search));
             $none = window.$('<div class="dsMenuNone" role="status"></div>').hide();
             $search.on('input', function () {
@@ -1230,6 +1441,10 @@
                     var hit = !q || ($r.attr('data-label') || '').indexOf(q) !== -1;
                     $r.css('display', hit ? '' : 'none');
                     if (hit) { hits++; }
+                });
+                groups.forEach(function (g) {
+                    var shown = g.rows.some(function ($r) { return $r.css('display') !== 'none'; });
+                    g.$el.css('display', shown ? '' : 'none');
                 });
                 // a search without a match says so ("New segment" stays below it)
                 if (hits) { $none.hide().text(''); } else { $none.text(options.noMatch || '').show(); }
@@ -1279,7 +1494,10 @@
         var $dialog = $opener.closest('.ui-dialog');
         (($dialog && $dialog.length) ? $dialog : window.$('body')).append($menu);
         positionMenu($menu, $opener, !!($dialog && $dialog.length));
+        // opened low on the page: its last links come into view (a menu in full view moves nothing)
+        if (!($dialog && $dialog.length) && $menu[0] && typeof $menu[0].scrollIntoView === 'function') { $menu[0].scrollIntoView({ block: 'nearest' }); }
         $opener.attr('aria-expanded', 'true');
+        keepButtons(true);
         activeMenu = { opener: $opener[0], close: close };
 
         window.setTimeout(function () {
@@ -1327,28 +1545,44 @@
         try { $content.dialog('close'); } catch (e) { /* not a dialog any more */ }
     }
 
+    // Under an empty list: why it is empty
+    function segmentsNote(segments) {
+        if ((segments || []).some(function (s) { return !s.deleted; })) { return null; }
+        return _pk_translate(segmentsFailed ? 'FeinwerkDashboardSegment_SegmentsNotLoaded' : 'FeinwerkDashboardSegment_NoSavedSegments');
+    }
+
     // extras: { newFor: function () returning the widget's instance id or 'default', copy: function () (asks for the
     // segment of the copy), copyWith: function (segment), atTop: the segment at the top where it is not the default,
-    // backToDefault: function () }
+    // backToDefault: function (), nameInherited: true (a widget's menu: "Use dashboard segment" names the segment it
+    // stands for now), note: a muted line under the list }
+
     function openSegmentMenu($anchor, current, onPick, emptyKey, label, extras) {
         extras = extras || {};
+        var entry = dashboardEntry;
         FeinwerkDashboardSegment.loadSegments(function (segments) {
+            if (entry !== dashboardEntry) { return; } // the user left the dashboard meanwhile: a pick would go to the next one
             var items = [
                 { label: _pk_translate(emptyKey || 'FeinwerkDashboardSegment_InheritDefault'), value: '' },
                 { label: _pk_translate('FeinwerkDashboardSegment_NoSegment'), value: NONE }
             ];
-            (segments || []).forEach(function (s) { items.push({ label: s.name, value: s.definition }); });
+            if (extras.nameInherited) { items[0].sub = FeinwerkDashboardSegment.topSegmentName(); }
+            var offered = items.concat(FeinwerkDashboardSegment.segmentItems(segments));
+            items = FeinwerkDashboardSegment.withCurrent(offered, current);
+            var kept = items.length > offered.length;
 
             var footers = [];
-            var heading = null;
+            var describe = null;
             var $back = null;
             if (extras.backToDefault) {
-                heading = _pk_translate('FeinwerkDashboardSegment_SegmentAtTop', [extras.atTop
+                // one way back, by the default's name, as the first row; which segment is at the top now, and that way
+                // back, are said to screen readers with the search field (the segment selector next to the button shows
+                // the segment; arrow up from the search field reaches the way back)
+                describe = _pk_translate('FeinwerkDashboardSegment_SegmentAtTop', [extras.atTop
                     ? FeinwerkDashboardSegment.segmentName(savedDefinition(segments, extras.atTop))
-                    : _pk_translate('SegmentEditor_DefaultAllVisits')]);
+                    : _pk_translate('SegmentEditor_DefaultAllVisits')]) + '. ' + FeinwerkDashboardSegment.backToLabel();
                 $back = window.$('<a href="javascript:;" class="dsLink dsBackToDefault"></a>')
                     .append(window.$('<span class="icon-replay" aria-hidden="true"></span>'))
-                    .append(window.$('<span class="dsLinkText"></span>').text(_pk_translate('FeinwerkDashboardSegment_BackToDefault')));
+                    .append(window.$('<span class="dsLinkText"></span>').text(FeinwerkDashboardSegment.backToLabel()));
                 $back.on('click', function () {
                     closeActiveMenu(true);
                     extras.backToDefault();
@@ -1379,7 +1613,7 @@
             }
             showMenu($anchor, {
                 label: label || _pk_translate('FeinwerkDashboardSegment_PickSegment'),
-                heading: heading,
+                describe: describe,
                 headLink: $back,
                 rowAction: extras.copyWith ? {
                     icon: 'icon-content-copy',
@@ -1393,11 +1627,16 @@
                 current: current,
                 search: _pk_translate('FeinwerkDashboardSegment_SearchSegments'),
                 noMatch: _pk_translate('FeinwerkDashboardSegment_NoMatchingSegment'),
-                note: (segments || []).length ? null : _pk_translate('FeinwerkDashboardSegment_NoSavedSegments'),
+                note: segmentsNote(segments) || extras.note || null,
                 footers: footers,
-                onPick: onPick
+                // the row of a current choice the menu does not offer keeps it: nothing to save, no reload; in the default
+                // menu while another segment is at the top it leads back to the default, as a pick of the current row does
+                onPick: function (value) {
+                    if (!(kept && value === current)) { onPick(value); return; }
+                    if (extras.backToDefault) { extras.backToDefault(); }
+                }
             });
-        });
+        }, true);
     }
 
     // ---- a segment made with "New segment" goes to the widget (or the default) it was made for ----------------
@@ -1551,13 +1790,12 @@
         var $col = $orig.closest('.col');
         if (!$area.length || !$col.length || typeof $area.dashboard !== 'function') { return Promise.resolve(false); }
         var id = newInstanceId();
-        var periodKey = self.currentPeriodKey(instanceIdOf(widget));
+        var period = self.periodFor(instanceIdOf(widget)); // a time range outside the menu too
         var params = window.$.extend({}, widget.widgetParameters);
         delete params.segment;
         params.dsSegId = id;
         return self.saveWidget(id, segment).then(function (saved) {
-            if (!saved || !periodKey) { return saved; }
-            return self.saveWidgetPeriod(id, periodKey);
+            return saved ? self.copyTimeRange(id, period) : false;
         }).then(function (saved) {
             if (!saved) { return false; }
             var before = $col.children('[widgetId]').length;
@@ -1565,7 +1803,7 @@
             var $copy = $col.children('[widgetId]').last();
             if ($col.children('[widgetId]').length <= before || !$copy.length) {
                 self.saveWidget(id, '');
-                if (periodKey) { self.saveWidgetPeriod(id, ''); }
+                if (period) { self.saveWidgetPeriod(id, ''); }
                 return false;
             }
             $copy.insertAfter($orig);
@@ -1575,7 +1813,8 @@
                 try { $copy.dashboardWidget('setParameters', { dsSegId: id }); } catch (e) { /* saved with the next change */ }
             }, 800);
             if ($copy[0] && typeof $copy[0].scrollIntoView === 'function') { $copy[0].scrollIntoView({ block: 'nearest' }); }
-            notify(_pk_translate('FeinwerkDashboardSegment_CopyAdded', [htmlText(segment === NONE ? _pk_translate('FeinwerkDashboardSegment_NoSegment') : self.segmentName(segment))]), 'success');
+            notify(segment === '' ? _pk_translate('FeinwerkDashboardSegment_CopyAddedFollowing')
+                : _pk_translate('FeinwerkDashboardSegment_CopyAdded', [htmlText(segment === NONE ? _pk_translate('FeinwerkDashboardSegment_NoSegment') : self.segmentName(segment))]), 'success');
             return true;
         });
     };
@@ -1587,9 +1826,10 @@
     }
 
     function openCopyMenu($anchor, widget) {
+        var entry = dashboardEntry;
         FeinwerkDashboardSegment.loadSegments(function (segments) {
-            var items = [{ label: _pk_translate('FeinwerkDashboardSegment_NoSegment'), value: NONE }];
-            (segments || []).forEach(function (s) { items.push({ label: s.name, value: s.definition }); });
+            if (entry !== dashboardEntry) { return; } // as in openSegmentMenu()
+            var items = FeinwerkDashboardSegment.copyItems(instanceIdOf(widget), segments);
             showMenu($anchor, {
                 label: _pk_translate('FeinwerkDashboardSegment_SegmentForCopy'),
                 heading: _pk_translate('FeinwerkDashboardSegment_SegmentForCopy'),
@@ -1597,20 +1837,18 @@
                 current: FeinwerkDashboardSegment.currentWidgetValue(instanceIdOf(widget)) || null, // the original's own
                 search: _pk_translate('FeinwerkDashboardSegment_SearchSegments'),
                 noMatch: _pk_translate('FeinwerkDashboardSegment_NoMatchingSegment'),
-                note: (segments || []).length ? null : _pk_translate('FeinwerkDashboardSegment_NoSavedSegments'),
+                note: segmentsNote(segments),
                 footers: [],
                 onPick: function (value) { addCopy(widget, value);
                 }
             });
-        });
+        }, true);
     }
 
-    function openPeriodMenu($anchor, current, onPick) {
-        var items = [{ label: _pk_translate('FeinwerkDashboardSegment_InheritPeriod'), value: '' }];
-        PERIOD_PRESETS.forEach(function (p) { items.push({ label: _pk_translate(p.label), value: p.key }); });
+    function openPeriodMenu($anchor, current, onPick, instanceId) {
         showMenu($anchor, {
             label: _pk_translate('FeinwerkDashboardSegment_PickPeriod'),
-            items: items,
+            items: FeinwerkDashboardSegment.periodItems(current, instanceId),
             current: current,
             search: null,
             footers: [],
@@ -1628,15 +1866,16 @@
         $chip.append(window.$('<span class="fwds-srOnly"></span>').attr('id', descId).text(tooltip || label));
         $chip.append(window.$('<span class="dashboardSegmentChipIcon" aria-hidden="true"></span>').addClass(iconClass));
         // the full name as tooltip (a long one is cut with an ellipsis), for a time range also its dates
-        $chip.append(window.$('<span class="dashboardSegmentChipLabel"></span>').text(label).attr('title', tooltip || label));
+        $chip.append(window.$('<span class="dashboardSegmentChipLabel" aria-hidden="true"></span>').text(label).attr('title', tooltip || label));
         if (onRemove) { // read-only (subscribed) dashboards show the chip without a remove control
             var $x = window.$('<a href="javascript:;" role="button" class="dashboardSegmentRemove"></a>')
                 .attr('title', removeTitle)
                 .attr('aria-label', removeTitle)
                 .attr('aria-describedby', descId)
                 .append(window.$('<span aria-hidden="true">×</span>'));
-            // removed by keyboard: refreshBar() rebuilds the bar, so the caller puts the focus back into the widget
-            $x.on('click', function (e) { e.stopPropagation(); onRemove(document.activeElement === $x[0]); });
+            // removed by keyboard (a click without a mouse: no click count): refreshBar() rebuilds the bar, so the caller
+            // puts the focus back into the widget
+            $x.on('click', function (e) { e.stopPropagation(); onRemove(!e.detail); });
             $x.on('keydown', function (e) { if (e.key === ' ') { e.preventDefault(); $x.trigger('click'); } });
             $chip.append($x);
         }
@@ -1684,8 +1923,9 @@
             ));
         } else if (segVal !== '') {
             any = true;
+            var gone = FeinwerkDashboardSegment.isDeletedSegment(segVal);
             $bar.append(makeChip(
-                'is-segment', 'icon-segment',
+                gone ? 'is-segment is-deleted' : 'is-segment', gone ? 'icon-warning' : 'icon-segment',
                 FeinwerkDashboardSegment.segmentName(segVal),
                 _pk_translate('FeinwerkDashboardSegment_RemoveSegment'),
                 isReadOnlyDashboard() ? null : function (byKeyboard) {
@@ -1701,12 +1941,11 @@
         }
 
         // period chip
-        var perKey = FeinwerkDashboardSegment.currentPeriodKey(instanceId);
-        if (perKey) {
-            var preset = presetByKey(perKey);
+        var shownPeriod = FeinwerkDashboardSegment.periodShown(instanceId);
+        if (shownPeriod) {
             any = true;
-            var perLabel = preset ? _pk_translate(preset.label) : perKey;
-            var perDates = preset ? presetRangeText(preset) : '';
+            var perLabel = shownPeriod.label;
+            var perDates = shownPeriod.dates;
             $bar.append(makeChip(
                 'is-period', 'icon-calendar',
                 perLabel,
@@ -1819,6 +2058,7 @@
                 });
             }, null, null, {
                 newFor: function () { return ensureInstanceId(widget); },
+                nameInherited: true,
                 copy: function () { openCopyMenu($segBtn, widget); },
                 copyWith: function (value) { addCopy(widget, value); }
             });
@@ -1827,12 +2067,14 @@
         var $perBtn = widgetButton('dashboardPeriodButton', 'icon-calendar', 'FeinwerkDashboardSegment_PickPeriod');
         $perBtn.on('click', function (e) {
             e.stopPropagation();
-            openPeriodMenu($perBtn, FeinwerkDashboardSegment.currentPeriodKey(instanceIdOf(widget)), function (key) {
+            var instanceId = instanceIdOf(widget);
+            openPeriodMenu($perBtn, FeinwerkDashboardSegment.currentPeriodKey(instanceId), function (key) {
+                if (key === OWN_PERIOD) { return; } // the widget's own time range stays
                 var id = ensureInstanceId(widget);
                 FeinwerkDashboardSegment.saveWidgetPeriod(id, key).then(function (saved) {
                     if (saved) { refreshBar(widget.element); reloadWidgetEl(widget.element); }
                 });
-            });
+            }, instanceId);
         });
 
         // The two filters come first, Matomo's window controls (refresh, minimise, maximise, close) after them, so close
@@ -1856,6 +2098,8 @@
     }
 
     FeinwerkDashboardSegment.decorateWidget = function (widget) {
+        // an exported dashboard (Matomo's widgetize export) names no dashboard: nothing could be read or saved there
+        if (currentDashboardId() === null) { return; }
         var $top = widget.element.find('.widgetTop').first();
         if (!$top.length) { return; }
         if (!FeinwerkDashboardSegment.offersOverrides(widget)) { return; }
@@ -1904,12 +2148,12 @@
         if (window.fwTopBar && typeof window.fwTopBar.schedule === 'function') { window.fwTopBar.schedule(); }
     }
 
-    // The default was changed in the menu. That drives the global segment live; the widgets are reloaded here only when
-    // that did not already navigate (which reloads everything). "No default (segment chosen at the top)" keeps a segment
-    // the user has picked at the top.
+    // The default was changed in the menu. It reaches the widgets only through the segment at the top: where that changes,
+    // Matomo loads every widget again; where it stays, no widget's data changes. "No default (segment chosen at the
+    // top)" keeps a segment the user has picked at the top.
     FeinwerkDashboardSegment.defaultChanged = function (value) {
         if (value === '' && pickedOnDashboard) { keepSegmentAtTop(); }
-        if (!this.syncGlobalSegmentForDashboard()) { this.reloadAllWidgets(); }
+        this.syncGlobalSegmentForDashboard();
     };
 
     var renderDefaultControl = null; // writes the current default into the button shown last
@@ -1920,7 +2164,7 @@
     FeinwerkDashboardSegment.injectDefaultControl = function () {
         var self = this;
         var $area = window.$('#dashboardWidgetsArea');
-        if (!$area.length || window.$('#dashboardSegmentDefault').length) { return; }
+        if (!$area.length || window.$('#dashboardSegmentDefault').length || currentDashboardId() === null) { return; }
         // a subscribed (read-only) copy gets no button, also when its read-only state arrived before this call
         if (isReadOnlyDashboard()) { return; }
 
@@ -1930,7 +2174,8 @@
         var $value = window.$('<a href="javascript:;" role="button" tabindex="4" class="title dashboardSegmentDefaultValue"></a>')
             .attr('aria-haspopup', 'listbox')
             .attr('aria-expanded', 'false');
-        $value.append(window.$('<span class="icon icon-segment icon-fixed dashboardSegmentDefaultIcon" aria-hidden="true"></span>'));
+        var $icon = window.$('<span class="icon icon-segment icon-fixed dashboardSegmentDefaultIcon" aria-hidden="true"></span>');
+        $value.append($icon);
         // label and name in one text part, so they sit a normal space apart (the bar spaces only the icon)
         var $name = window.$('<span class="dashboardSegmentDefaultName"></span>');
         // the colon is in the translations (French puts a space before it); the short label ("Default:") shows where the
@@ -1998,6 +2243,10 @@
             $value.attr('title', _pk_translate('FeinwerkDashboardSegment_DashboardSegmentButton') + ' ' + label + '\n'
                 + _pk_translate('FeinwerkDashboardSegment_DashboardSegmentTooltip'));
             $ctrl.toggleClass('dashboardSegmentDefault--set', !!self.settings.defaultAction);
+            // a default segment deleted in Matomo: the symbol says so where the name is cut short or hidden
+            var gone = !!(self.settings.defaultAction && self.settings.defaultAction.action === 'set'
+                && self.isDeletedSegment(self.settings.defaultAction.segment));
+            $icon.toggleClass('icon-segment', !gone).toggleClass('icon-warning', gone);
             $ctrl.toggleClass('dashboardSegmentDefault--atTop', defaultIsAtTop());
             scheduleFit();
         }
@@ -2017,6 +2266,7 @@
                 });
             }, 'FeinwerkDashboardSegment_NoDashboardDefault', _pk_translate('FeinwerkDashboardSegment_DashboardDefaultSegment'), {
                 newFor: function () { return 'default'; },
+                note: self.defaultMenuNote(),
                 atTop: pageSegment(),
                 backToDefault: self.settings.defaultAction && !defaultIsAtTop()
                     ? function () { self.syncGlobalSegmentForDashboard(); }
@@ -2046,9 +2296,7 @@
         entryApplied = dashboardEntry;
         if (isReadOnlyDashboard()) {
             // Subscribed dashboards also drive the global segment from their synced default.
-            settleAfterSettings(function () {
-                if (FeinwerkDashboardSegment.hasAnySettings()) { FeinwerkDashboardSegment.reloadAllWidgets(); }
-            });
+            settleAfterSettings(function () { FeinwerkDashboardSegment.applyToRendered(); });
             return;
         }
         // a segment just made with "New segment" goes to its widget or the default first
@@ -2095,7 +2343,7 @@
         // Bind widget decoration FIRST so pickers are always added, independent of the fetch.
         // Also (idempotently) ensure the default control exists whenever widgets render.
         window.$(document).on('widget:create', function (e, widget) {
-            if (!widget || !widget.uniqueId) { return; }
+            if (!widget || !widget.uniqueId || currentDashboardId() === null) { return; }
             markDashboardRendered(); // layout and widget list are loaded once widgets are created
             if (!isReadOnlyDashboard()) {
                 FeinwerkDashboardSegment.injectDefaultControl();
@@ -2112,6 +2360,7 @@
                 // hide editing controls that were already rendered; the chips stay (read-only)
                 window.$('.dashboardSegmentButton, .dashboardPeriodButton').remove();
                 window.$('#dashboardSegmentDefault').remove();
+                renderDefaultControl = null;
                 window.$('[widgetId]').each(function () { refreshBar(window.$(this)); });
                 return;
             }
@@ -2133,24 +2382,30 @@
         };
         window.$(document).on('fwsh:readonlychange', function () { FeinwerkDashboardSegment.onReadOnlyChange(); });
 
-        // The Sharing plugin re-synced a subscribed copy on the server (layout and per-widget overrides)
-        // and reloads it: the overrides read for this page are stale, read them again.
-        FeinwerkDashboardSegment.onSynced = function (idDashboard) {
+        // The Sharing plugin re-synced a subscribed copy on the server (layout and per-widget overrides): the overrides
+        // read for this page are stale, read them again. `redrawn` false: Sharing leaves the widgets on the page (the
+        // layout stayed), so the widgets whose own settings changed load again here; otherwise Sharing draws the copy
+        // again and its widgets load with the new settings.
+        FeinwerkDashboardSegment.onSynced = function (idDashboard, redrawn) {
             var id = currentDashboardId();
             if (id === null || String(idDashboard) !== String(id)) { return; }
-            var before = JSON.stringify(FeinwerkDashboardSegment.settings);
-            forgetRenderedDashboard(); // the copy renders again; a global segment change waits for it
+            var stays = redrawn === false;
+            var before = JSON.parse(JSON.stringify(FeinwerkDashboardSegment.settings));
+            if (!stays) { forgetRenderedDashboard(); } // the copy renders again; a global segment change waits for it
             FeinwerkDashboardSegment.fetchSettings(function () {
-                var changed = JSON.stringify(FeinwerkDashboardSegment.settings) !== before;
+                var changed = JSON.stringify(FeinwerkDashboardSegment.settings) !== JSON.stringify(before);
                 // Widgets created before the answer loaded with the old overrides, later ones use the new.
                 var rendered = dashboardRendered();
+                var reload = stays
+                    ? function () { reloadWidgetsOf(changedWidgets(before, FeinwerkDashboardSegment.settings)); }
+                    : function () { FeinwerkDashboardSegment.reloadAllWidgets(); };
                 if (!settingsKnown()) {
                     // this read replaced the first one of the entry: widget loads still wait for it
                     settleAfterSettings(function () {
-                        if (changed && rendered) { FeinwerkDashboardSegment.reloadAllWidgets(); }
+                        if (changed && rendered) { reload(); }
                     });
                 } else if (!(!userPickedSegment() && FeinwerkDashboardSegment.syncGlobalSegmentForDashboard()) && changed && rendered) {
-                    FeinwerkDashboardSegment.reloadAllWidgets();
+                    reload();
                 }
                 if (changed) {
                     FeinwerkDashboardSegment.loadSegments(function () {
@@ -2159,9 +2414,10 @@
                 }
             });
         };
-        window.$(document).on('fwsh:synced', function (e, idDashboard) { FeinwerkDashboardSegment.onSynced(idDashboard); });
+        window.$(document).on('fwsh:synced', function (e, idDashboard, redrawn) { FeinwerkDashboardSegment.onSynced(idDashboard, redrawn); });
 
         FeinwerkDashboardSegment.loadDriveState(); // what this tab drove before a reload
+        try { recentMenuLinks(); } catch (e) { /* notes older than two minutes go now */ }
         topBefore = topBeforeLoad();
         enterDashboard(addressBringsSegment());
 
@@ -2181,8 +2437,9 @@
             lastDashboard = currentDashboardId();
             closeActiveMenu(false); // a menu of the dashboard just left would save to the new one
             forgetRenderedDashboard(); // another dashboard (or site) is loading now
-            forgetSegments();
+            segmentsFailed = false; // a list that failed is asked for once more, once for the whole dashboard
             window.$('#dashboardSegmentDefault').remove();
+            renderDefaultControl = null;
             enterDashboard(linked);
         }
         noticeContext = onContextMaybeChanged;

@@ -13,6 +13,7 @@ use Piwik\Common;
 use Piwik\Db;
 use Piwik\DbHelper;
 use Piwik\Plugins\FeinwerkDashboardSegment\Exception\StoredForAnotherUserException;
+use Piwik\Plugins\FeinwerkDashboardSegment\SegmentResolver;
 
 /**
  * One row per (login, dashboard, site, widget instance). A row may carry a segment override
@@ -234,6 +235,54 @@ class WidgetSettings
         return $map;
     }
 
+    /**
+     * The segments this login's widgets and defaults use on a website (every dashboard), each once, at most 500.
+     *
+     * @return string[]
+     */
+    public function segmentsInUse($login, $idSite)
+    {
+        $rows = Db::fetchAll(
+            sprintf("SELECT DISTINCT `segment` FROM `%s` WHERE `login` = ? AND " . self::EXACT_LOGIN . " AND `idsite` = ?
+                 AND `segment` IS NOT NULL AND `segment` <> '' AND `segment` <> ? LIMIT 500", $this->tablePrefixed),
+            array($login, $login, (int) $idSite, SegmentResolver::NONE)
+        );
+        return array_map(static function ($row) {
+            return (string) $row['segment'];
+        }, $rows);
+    }
+
+    /**
+     * A saved segment's conditions changed: rows that use the old ones take the new ones. `$logins`: only rows of these
+     * logins (compared exactly), null for every login; `$idSite`: only rows of that website, 0 for every website.
+     *
+     * `$keep`: rows of these logins stay as they are.
+     *
+     * @param string[]|null $logins
+     * @param string[] $keep
+     */
+    public function followDefinition($old, $new, $logins, $idSite, array $keep = array())
+    {
+        $where = array('`segment` = ?');
+        $bind = array($new, $old);
+        if (is_array($logins)) {
+            if (!$logins) {
+                return;
+            }
+            $where[] = 'CAST(`login` AS BINARY) IN (' . implode(', ', array_fill(0, count($logins), 'CAST(? AS BINARY)')) . ')';
+            $bind = array_merge($bind, array_values($logins));
+        }
+        if ($keep) {
+            $where[] = 'CAST(`login` AS BINARY) NOT IN (' . implode(', ', array_fill(0, count($keep), 'CAST(? AS BINARY)')) . ')';
+            $bind = array_merge($bind, array_values($keep));
+        }
+        if ((int) $idSite > 0) {
+            $where[] = '`idsite` = ?';
+            $bind[] = (int) $idSite;
+        }
+        Db::query(sprintf('UPDATE `%s` SET `segment` = ? WHERE ' . implode(' AND ', $where), $this->tablePrefixed), $bind);
+    }
+
     /** Delete every row stored exactly under this login (another login the collation conflates keeps its rows). */
     public function deleteAllForUser($login)
     {
@@ -283,28 +332,45 @@ class WidgetSettings
     }
 
     /**
-     * Copy every override row of one dashboard to another (login + dashboard), across all sites. Refuses before writing
-     * anything when another login, which the collation matches for $toLogin, holds one of the target keys: the insert
-     * would fail with the database's duplicate key error, which names that user's login.
+     * Whether two dashboards hold the same override rows, across all sites (logins compared exactly). Lets a sync of an
+     * unchanged copy end with two reads instead of a delete and an insert.
      */
-    public function copyForDashboard($fromLogin, $fromIdDashboard, $toLogin, $toIdDashboard)
+    public function sameOverrides($fromLogin, $fromIdDashboard, $toLogin, $toIdDashboard)
+    {
+        return $this->overrideRows($fromLogin, $fromIdDashboard) === $this->overrideRows($toLogin, $toIdDashboard);
+    }
+
+    /** @return array<int,array<string,mixed>> the dashboard's rows in a fixed order, without login and dashboard */
+    private function overrideRows($login, $idDashboard)
+    {
+        return Db::fetchAll(
+            sprintf('SELECT `idsite`, `widget_uniqueid`, `segment`, `period`, `date` FROM `%s` WHERE `login` = ? AND ' . self::EXACT_LOGIN
+                . ' AND `iddashboard` = ? ORDER BY `idsite`, `widget_uniqueid`', $this->tablePrefixed),
+            array($login, $login, (int) $idDashboard)
+        );
+    }
+
+    /**
+     * The target dashboard's override rows become a copy of the source's. The refusal (another login holds a target key)
+     * comes before anything is deleted, so a copy that cannot be written keeps its rows.
+     */
+    public function replaceForDashboard($fromLogin, $fromIdDashboard, $toLogin, $toIdDashboard)
     {
         $this->assertCopyTargetNotHeldByAnotherLogin($fromLogin, $fromIdDashboard, $toLogin, $toIdDashboard);
-        $rows = Db::fetchAll(
-            sprintf('SELECT `idsite`, `widget_uniqueid`, `segment`, `period`, `date` FROM `%s` WHERE `login` = ? AND ' . self::EXACT_LOGIN . ' AND `iddashboard` = ?', $this->tablePrefixed),
-            array($fromLogin, $fromLogin, (int) $fromIdDashboard)
+        $this->deleteForDashboard($toLogin, $toIdDashboard);
+        $this->insertCopy($fromLogin, $fromIdDashboard, $toLogin, $toIdDashboard);
+    }
+
+    private function insertCopy($fromLogin, $fromIdDashboard, $toLogin, $toIdDashboard)
+    {
+        Db::query(
+            sprintf(
+                'INSERT INTO `%1$s` (`login`, `iddashboard`, `idsite`, `widget_uniqueid`, `segment`, `period`, `date`)
+                 SELECT ?, ?, `idsite`, `widget_uniqueid`, `segment`, `period`, `date` FROM `%1$s`
+                 WHERE `login` = ? AND ' . self::EXACT_LOGIN . ' AND `iddashboard` = ?',
+                $this->tablePrefixed
+            ),
+            array($toLogin, (int) $toIdDashboard, $fromLogin, $fromLogin, (int) $fromIdDashboard)
         );
-        $db = Db::get();
-        foreach ($rows as $row) {
-            $db->insert($this->tablePrefixed, array(
-                'login'           => $toLogin,
-                'iddashboard'     => (int) $toIdDashboard,
-                'idsite'          => (int) $row['idsite'],
-                'widget_uniqueid' => $row['widget_uniqueid'],
-                'segment'         => $row['segment'],
-                'period'          => $row['period'],
-                'date'            => $row['date'],
-            ));
-        }
     }
 }

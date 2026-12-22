@@ -8,7 +8,7 @@ Every saved Matomo segment you are allowed to see for the website. Open the segm
 
 __Which time ranges can a widget have?__
 
-Today, yesterday, the last 7 days, the last 30 days, this week, this month and this year. The widget keeps its time range when you change the date of the dashboard. "×" in the bar under the widget title brings it back to the dashboard's date.
+Today, yesterday, the last 7 days, the last 30 days, this week, this month and this year. The widget keeps its time range when you change the date of the dashboard. "×" in the bar under the widget title brings it back to the dashboard's date. A time range set through the API, for example a whole month, shows in the bar with its dates.
 
 __Which widgets support a segment or time range of their own?__
 
@@ -21,6 +21,10 @@ With the "Default segment" button in the bar at the top, next to the date. It fi
 __Can I bookmark a dashboard with a certain segment?__
 
 Yes. Pick the segment at the top and bookmark the page, or copy its address. The address opens your dashboard with that segment, even if the dashboard has another default segment. The menu of the "Default segment" button leads back to the default, and opened from the menu the dashboard starts with its default segment as always. In Matomo every user has dashboards of their own: a colleague who opens the address sees their own dashboard with that segment. To give a dashboard to colleagues, use Feinwerk Dashboard Sharing.
+
+__What happens when a saved segment is changed or deleted in Matomo?__
+
+Widgets and default segments that use it take over a change of its conditions. If you can also choose another saved segment with the same conditions, your widgets and defaults keep them. A widget whose segment was deleted keeps the conditions it had and shows "(deleted)" after the name; choose another segment in its menu.
 
 __Can the same widget appear twice with different segments?__
 
@@ -36,7 +40,7 @@ The dashboard with its normal segment. Segment choices belong to signed-in users
 
 __Does it work with Feinwerk Dashboard Sharing?__
 
-Yes. When you share a dashboard, the copies of your colleagues take the segments and time ranges of your widgets along.
+Yes. When you share a dashboard, the copies of your colleagues take the segments and time ranges of your widgets along. Matomo's own "Copy dashboard to user" takes them along as well.
 
 __Where do I find more Feinwerk plugins?__
 

@@ -3,10 +3,11 @@
 Choose and persist a **Matomo segment per dashboard widget**, with a dashboard-wide default
 that individual widgets can override or opt out of.
 
-Matomo's dashboards only support **one global segment** applied to every widget at once. That
-makes mixed dashboards impossible, for example an "LLM / AI analysis" dashboard where most widgets
-should use an *AI Referrer* segment, but the AI‑chatbot widgets must show **all** data (they have
-no AI referrer by definition). Feinwerk Dashboard Segment fixes that.
+Matomo applies the segment chosen at the top to **every widget**, and comparing several segments
+always affects the whole dashboard, too. That makes mixed dashboards impossible, for example an "LLM
+/ AI analysis" dashboard where most widgets should use an *AI Referrer* segment, but the AI‑chatbot
+widgets must show **all** data (they have no AI referrer by definition). Feinwerk Dashboard Segment
+fixes that.
 
 > Dashboard sharing is now a separate free plugin, **Feinwerk Dashboard Sharing**. Install it if you want
 > to share dashboards.
@@ -14,7 +15,7 @@ no AI referrer by definition). Feinwerk Dashboard Segment fixes that.
 ## Description
 
 Matomo dashboards apply one segment and one time range to every widget. Feinwerk Dashboard Segment gives each
-widget its own, so a single dashboard can compare audiences and periods side by side.
+report table its own, so a single dashboard can compare audiences and periods side by side.
 
 **What you can do**
 
@@ -76,7 +77,10 @@ plugin, so Matomo updates keep working:
   along instead; the menu of the button also takes you back to the default.
 - Your choices are stored per user, dashboard and website in the plugin's own database table
   `dashboard_widget_settings`.
-- The picker lists the saved segments of Matomo's segment editor.
+- The picker lists the saved segments of Matomo's segment editor, grouped as Matomo's own segment selector shows
+  them. When a saved segment's conditions change in Matomo's segment editor, the widgets and defaults that use it
+  follow; a widget whose segment was deleted says so ("Mobile visits (deleted)").
+- Matomo's "Copy dashboard to user" takes the segments, time ranges and default segment of the dashboard along.
 
 To create a **new** segment (e.g. *AI Referrer*), use Matomo's normal segment editor once; it then
 appears in the per‑widget picker.
@@ -194,8 +198,9 @@ The same line in the section `[FeinwerkMarketplaceConnector]` hides it for all F
   range of a widget and the default segment of the dashboard. It stores no visitor data of its own.
 - In your browser the plugin keeps the segment at the top and the one to come back to until you close the tab, and a
   note of the dashboards you opened from the menu in a new tab (it counts for two minutes). It sets no cookies.
-- Nothing leaves your Matomo: the plugin loads nothing from other servers, sends no data anywhere and shows no
-  advertising or feedback questions.
+- On its own the plugin loads nothing from other servers and sends no data anywhere, and it shows no advertising or
+  feedback questions on the dashboard. Only if you install the Feinwerk Connector from its page in the administration
+  does Matomo download it from the Matomo Marketplace.
 - Removing a dashboard, a website or a Matomo user removes the settings that belong to it. Uninstalling the plugin
   removes its table.
 
