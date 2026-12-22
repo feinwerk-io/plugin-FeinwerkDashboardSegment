@@ -47,17 +47,20 @@ class API extends \Piwik\Plugin\API
      * @param int $idDashboard the dashboard number of the calling user (iddashboard of Dashboard.getDashboards)
      * @param int $idSite the website (idsite, greater than 0)
      * @param string $widgetUniqueId the widget's instance id (`dsSegId` in its parameters in the dashboard layout); not
-     *        empty, at most 255 characters, not "__dashboard_default__" (reserved for the dashboard default)
+     *        empty, not only digits, at most 255 characters, not "__dashboard_default__" (reserved for the dashboard
+     *        default)
      * @param string $segment a Matomo segment definition (for example "deviceType==smartphone", also URL-encoded as in a
      *        Matomo URL), "__none__" for no segment (all data, also when the dashboard has a default), or empty (the
      *        default, also when left out) to remove the widget's own setting so it follows the dashboard default again
      * @return void nothing; read the stored state with getWidgetSettings
-     * @throws \Exception HTTP 400 when widgetUniqueId is empty, too long or reserved, or idSite is not positive, 409 when
-     *         the setting belongs to another user
+     * @throws \Exception HTTP 400 when idDashboard or idSite is not positive or widgetUniqueId is empty, only digits, too
+     *         long or reserved, 409 when the setting belongs to another user, and Matomo's access error when the caller
+     *         is not signed in or has no view access to idSite
      */
     public function setWidgetSegment(int $idDashboard, int $idSite, string $widgetUniqueId, string $segment = ''): void
     {
         $login = $this->checkAndGetLogin($idSite);
+        self::requireDashboardId($idDashboard);
         // Matomo 6 no longer trims request parameters; a value of only spaces clears like ''.
         $widgetUniqueId = $this->requireWidgetId($widgetUniqueId);
         $segment = self::normalizeSegment($segment);
@@ -78,7 +81,7 @@ class API extends \Piwik\Plugin\API
      * @param int $idDashboard the dashboard number of the calling user (iddashboard of Dashboard.getDashboards)
      * @param int $idSite the website (idsite, greater than 0)
      * @param string $widgetUniqueId the widget's instance id (`dsSegId` in its parameters in the dashboard layout); not
-     *        empty, at most 255 characters, not "__dashboard_default__"
+     *        empty, not only digits, at most 255 characters, not "__dashboard_default__"
      * @param string $period one of "day", "week", "month", "year" (if this Matomo offers it), "range", or empty (the
      *        default, also when left out) to remove the widget's own time range
      * @param string $date for day, week, month and year: "today", "yesterday" or YYYY-MM-DD; for range: "lastN",
@@ -86,12 +89,14 @@ class API extends \Piwik\Plugin\API
      *        can show (not before 1991-08-06); default empty, ignored when period is empty
      * @return void nothing; read the stored state with getWidgetSettings
      * @throws \Exception HTTP 400 when period or date is not one of the allowed forms or Matomo cannot show it,
-     *         widgetUniqueId is empty, too long or reserved, or idSite is not positive, 409 when the setting belongs to
-     *         another user
+     *         idDashboard or idSite is not positive, or widgetUniqueId is empty, only digits, too long or reserved, 409
+     *         when the setting belongs to another user, and Matomo's access error when the caller is not signed in or
+     *         has no view access to idSite
      */
     public function setWidgetPeriod(int $idDashboard, int $idSite, string $widgetUniqueId, string $period = '', string $date = ''): void
     {
         $login = $this->checkAndGetLogin($idSite);
+        self::requireDashboardId($idDashboard);
         $widgetUniqueId = $this->requireWidgetId($widgetUniqueId);
         $period = trim($period);
         $date = trim($date);
@@ -116,11 +121,13 @@ class API extends \Piwik\Plugin\API
      *        Matomo URL), "__none__" to open the dashboard without any segment (all data), or empty (the default, also
      *        when left out) to remove the default (the dashboard keeps the segment chosen at the top)
      * @return void nothing; read the stored state with getWidgetSettings
-     * @throws \Exception HTTP 400 when idSite is not positive, 409 when the setting belongs to another user
+     * @throws \Exception HTTP 400 when idDashboard or idSite is not positive, 409 when the setting belongs to another
+     *         user, and Matomo's access error when the caller is not signed in or has no view access to idSite
      */
     public function setDashboardDefaultSegment(int $idDashboard, int $idSite, string $segment = ''): void
     {
         $login = $this->checkAndGetLogin($idSite);
+        self::requireDashboardId($idDashboard);
         $segment = self::normalizeSegment($segment);
 
         if ($segment === '') {
@@ -142,12 +149,14 @@ class API extends \Piwik\Plugin\API
      *         `default`: the dashboard's default segment (a definition, "__none__" for all data) or null when none is set;
      *         `widgets`: keyed by widget instance id, each with `segment` (a definition, "__none__" for all data, or null
      *         when it follows the default), `period` and `date` (as accepted by setWidgetPeriod, or null when it follows
-     *         the dashboard)
-     * @throws \Exception HTTP 400 when idSite is not positive
+     *         the dashboard); an empty list in JSON when no widget has settings of its own
+     * @throws \Exception HTTP 400 when idDashboard or idSite is not positive, and Matomo's access error when the caller
+     *         is not signed in or has no view access to idSite
      */
     public function getWidgetSettings(int $idDashboard, int $idSite): array
     {
         $login = $this->checkAndGetLogin($idSite);
+        self::requireDashboardId($idDashboard);
 
         $all = $this->dao->getAllForDashboard($login, $idDashboard, $idSite);
 
@@ -161,8 +170,20 @@ class API extends \Piwik\Plugin\API
     }
 
     /**
-     * The trimmed widget instance id. Empty, longer than the column (255; MySQL would cut it, and the full id could then
-     * never clear its row) or the dashboard default's reserved key answers HTTP 400.
+     * A dashboard number the column can hold (INT UNSIGNED, from 1). MySQL would store another value cut to that range,
+     * and the row could then never be read or cleared under the number given: HTTP 400.
+     */
+    private static function requireDashboardId(int $idDashboard): void
+    {
+        if ($idDashboard < 1 || $idDashboard > 4294967295) {
+            throw new InvalidRequestException('Invalid idDashboard: use the number of one of your dashboards (1 or more)');
+        }
+    }
+
+    /**
+     * The trimmed widget instance id. Empty, only digits (a JSON answer would turn such keys into list positions), longer
+     * than the column (255; MySQL would cut it, and the full id could then never clear its row) or the dashboard
+     * default's reserved key answers HTTP 400.
      */
     private function requireWidgetId(string $widgetUniqueId): string
     {
@@ -170,7 +191,10 @@ class API extends \Piwik\Plugin\API
         if ($widgetUniqueId === '') {
             throw new InvalidRequestException('widgetUniqueId must not be empty');
         }
-        if ((function_exists('mb_strlen') ? mb_strlen($widgetUniqueId, 'UTF-8') : strlen($widgetUniqueId)) > 255) {
+        if (ctype_digit($widgetUniqueId)) {
+            throw new InvalidRequestException('widgetUniqueId must not be only digits: use the instance id dsSegId of the widget');
+        }
+        if (mb_strlen($widgetUniqueId, 'UTF-8') > 255) {
             throw new InvalidRequestException('widgetUniqueId must have at most 255 characters');
         }
         if ($widgetUniqueId === SegmentResolver::DEFAULT_WIDGET_ID) {

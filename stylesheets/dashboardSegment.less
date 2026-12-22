@@ -1,10 +1,9 @@
-// Dark-mode-aware styling without Matomo's own LESS theme variables or `.inDarkMode()` mixin:
-// those only exist from Matomo 5.10–5.12, and this plugin supports Matomo >= 5.0 (plugin.json). An
-// undefined LESS variable/mixin aborts Matomo's whole merged stylesheet (safe mode), so instead we
-// use CSS custom properties with literal light fallbacks — var(--theme-color-*, #light) resolves to
-// the theme value when present (dark values are provided by core under [data-theme-mode="dark"]) and
-// to the fallback otherwise — plus this local mixin for accent/status colours that have no theme var.
-// Verified across Matomo 5.3.2 / 5.11.2 / 5.14 with tests/lesscheck.php.
+// Dark-mode-aware styling without Matomo's own LESS theme variables or `.inDarkMode()` mixin: those exist only from
+// Matomo 5.10 to 5.12 on, and the plugin's Matomo 5 line supports Matomo from 5.0, with the same stylesheet on both
+// lines. An undefined LESS variable or mixin aborts Matomo's whole merged stylesheet (safe mode), so the colours are CSS
+// custom properties with literal light fallbacks (var(--theme-color-*, #light) gives the theme's value where it exists,
+// dark values come from Matomo under [data-theme-mode="dark"]), plus this local mixin for accent and status colours that
+// have no theme variable. tests/lesscheck.php compiles it with the LESS compiler of the line's Matomo.
 .fwdsInDarkMode(@rules) {
     [data-theme-mode="dark"]:root & { @rules(); }
     [data-theme-mode="auto"]:root & {
@@ -40,7 +39,8 @@
     pointer-events: none;
 }
 #dashboardWidgetsArea .widget .widgetTop:hover .buttons,
-#dashboardWidgetsArea .widget .widgetTop:focus-within .buttons {
+#dashboardWidgetsArea .widget .widgetTop:focus-within .buttons,
+#dashboardWidgetsArea .widget .widgetTop .buttons.fwds-menuOpen {
     opacity: 1;
     pointer-events: auto;
 }
@@ -72,6 +72,9 @@
     }
 }
 
+// The buttons stay while the menu of one of them is open and the pointer is in it.
+.widget .reportHeader__widgetControls.fwds-menuOpen { opacity: 1; }
+
 // "Current overrides" bar shown below the widget header, holding segment/period chips.
 .dashboardSegmentBar {
     display: flex;
@@ -87,12 +90,17 @@
     margin-right: 20px;
 }
 
+// A chip never runs past its widget: in a narrow widget the name ends with an ellipsis and the × stays inside (the full
+// name is in the tooltip and for screen readers).
 .dashboardSegmentChip {
     display: inline-flex;
     align-items: center;
     gap: 5px;
+    box-sizing: border-box;
+    max-width: 100%;
+    min-width: 0;
     padding: 2px 6px 2px 8px;
-    font-size: 11px;
+    font-size: 12px;
     line-height: 18px;
     border-radius: 10px;
     border: 1px solid transparent;
@@ -104,6 +112,8 @@
 }
 
 .dashboardSegmentChipLabel {
+    flex: 0 1 auto;
+    min-width: 0;
     font-weight: 600;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -125,15 +135,18 @@
     });
 }
 
+// A segment deleted in Matomo's segment editor: a dashed outline and a warning symbol, also where the name is cut short
+.dashboardSegmentChip.is-segment.is-deleted { border-style: dashed; }
+
 // "No segment (all data)": no filter, so no colour: an outline only
 .dashboardSegmentChip.is-segment.is-all {
     color: ~"var(--theme-color-text-lighter, #646464)";
     background: transparent;
-    border-color: ~"var(--theme-color-border, #c5c5c5)";
+    border-color: ~"var(--theme-color-border-alternative, #c5c5c5)";
     .fwdsInDarkMode({
         color: ~"var(--theme-color-text-lighter, #b0b0b0)";
         background: transparent;
-        border-color: ~"var(--theme-color-border, #5a5a5a)";
+        border-color: ~"var(--theme-color-border-alternative, #5a5a5a)";
     });
     .dashboardSegmentChipLabel { font-weight: normal; }
 }
@@ -170,19 +183,26 @@
     &:focus-visible { outline: 2px solid ~"var(--theme-color-focus-ring, #0969da)"; outline-offset: 1px; }
 }
 
-// Menus open under their button and stay inside the window (placed by positionMenu()); on a phone at most as wide as
-// the window minus 8 px on each side.
+// Menus open 8 px under their button and stay inside the window (placed by positionMenu()); on a phone at most as wide
+// as the window minus 8 px on each side. The look of Matomo's own dropdowns next to them: rounded corners, their shadow,
+// one text size.
 .dashboardSegmentMenu {
     position: absolute;
     z-index: 1002; // above Matomo's dialog (a maximised widget, 1001); inside it, above its content
     box-sizing: border-box;
+    padding: 4px;
     background: ~"var(--theme-color-background-contrast, #fff)"; // the surface of Matomo's selector dropdowns
     color: ~"var(--theme-color-text, #212121)";
     border: 1px solid ~"var(--theme-color-border-alternative, #c5c5c5)";
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+    border-radius: 8px;
+    box-shadow: ~"0 0 3px #A5B1CA4D, 0 10px 40px #A5B1CA4D";
+    .fwdsInDarkMode({ box-shadow: ~"0 0 3px #00000080, 0 10px 40px #00000080"; });
+    font-size: 14px;
+    line-height: 20px;
+    text-align: start; // inside a maximised widget Matomo's dialog sets justified text
     min-width: ~"min(220px, calc(100vw - 16px))";
     max-width: ~"calc(100vw - 16px)";
-    max-height: 320px;
+    max-height: 380px; // the time range menu without scrolling, also with the 40 px rows of a touch screen
     overflow-y: auto;
 }
 
@@ -194,74 +214,115 @@
     overflow: hidden;
     min-width: ~"min(260px, calc(100vw - 16px))";
     max-width: ~"min(360px, calc(100vw - 16px))";
-    max-height: 360px;
+    max-height: 440px; // room for a few rows below a group heading
 
     .dsMenuSearchWrap {
         flex: none;
-        padding: 6px;
+        padding: 4px 4px 8px;
         border-bottom: 1px solid ~"var(--theme-color-border-alternative, #e0e0e0)";
     }
     .dsMenuSearch {
         width: 100%;
         box-sizing: border-box;
         padding: 6px 8px;
-        font-size: 13px;
+        font-size: 14px;
         border: 1px solid ~"var(--theme-color-border-alternative, #ccc)";
-        border-radius: 3px;
+        border-radius: 6px;
         background: ~"var(--theme-color-background-contrast, #fff)";
         color: ~"var(--theme-color-text, #212121)";
 
         &:focus { border-color: ~"var(--theme-color-link, #1d72b8)"; outline: none; }
     }
-    .dsMenuList { flex: 1 1 auto; overflow-y: auto; }
+    .dsMenuList { flex: 1 1 auto; overflow-y: auto; padding-top: 4px; }
+    // "Shared with you" and the super user group, as Matomo's segment selector separates them
+    .dsMenuGroup {
+        margin-top: 4px;
+        padding: 8px 12px 4px;
+        border-top: 1px solid ~"var(--theme-color-border-alternative, #e0e0e0)";
+        font-weight: bold;
+        cursor: default;
+    }
     .dsMenuNote {
         flex: none;
+        margin-top: 6px;
         padding: 6px 12px 8px;
         font-size: 12px;
         color: ~"var(--theme-color-text-lighter, #646464)";
     }
     .dsMenuNone {
         flex: none;
-        padding: 8px 12px;
-        font-size: 13px;
+        padding: 6px 12px;
         color: ~"var(--theme-color-text-lighter, #646464)";
     }
-    .dsBackToDefault,
     .dsNewSegment,
     .dsAddCopy {
         flex: none;
         display: block;
-        padding: 8px 12px;
+        margin-top: 4px;
+        padding: 10px 12px 6px;
         border-top: 1px solid ~"var(--theme-color-border-alternative, #e0e0e0)";
-        font-size: 12px;
+    }
+    .dsNewSegment + .dsAddCopy { margin-top: 0; padding-top: 2px; border-top: 0; }
+    // a finger needs 40 px
+    @media (hover: none) {
+        .dsNewSegment,
+        .dsAddCopy,
+        .dsNewSegment + .dsAddCopy { padding-top: 10px; padding-bottom: 10px; }
+    }
+    // while another segment is at the top, the default menu starts with the way back, a row like the options
+    .dsBackToDefault {
+        flex: none;
+        display: block;
+        margin-bottom: 4px;
+        padding: 6px 12px;
+        border-radius: 6px;
 
+        &:hover,
+        &:focus {
+            outline: none;
+            text-decoration: none;
+            background: rgba(128, 128, 128, 0.18);
+        }
+        &:focus-visible { box-shadow: inset 0 0 0 2px ~"var(--theme-color-focus-ring, #0969da)"; }
+        @media (hover: none) { padding: 10px 12px; }
+    }
+    .dsBackToDefault,
+    .dsNewSegment,
+    .dsAddCopy {
         .icon-add,
         .icon-replay,
-        .icon-content-copy { font-size: 11px; }
+        .icon-content-copy { font-size: 12px; margin-inline-end: 4px; }
     }
-    .dsNewSegment + .dsAddCopy { border-top: 0; padding-top: 2px; }
-    .dsMenuHeading + .dsBackToDefault { border-top: 0; padding: 4px 12px 2px; }
-    // the copy's menu says what it is for, the default's which other segment shows at the top
+    // the copy's menu says what it is for
     .dsMenuHeading {
         flex: none;
-        padding: 8px 12px 0;
-        font-size: 12px;
+        padding: 6px 12px 4px;
         font-weight: bold;
-        color: ~"var(--theme-color-text-lighter, #646464)";
     }
 }
 
-// An option: a fixed column for the check mark of the current one, so all names start at the same place. Hover and
-// keyboard focus share one highlight that shows in light and dark mode.
+// An option: a fixed column for the check mark of the current one, so all names start at the same place, 32 px high as
+// in Matomo's segment list (40 px where a finger picks). Hover and keyboard focus share one rounded highlight that shows
+// in light and dark mode.
 .dashboardSegmentItem {
     display: flex;
     align-items: baseline;
     gap: 6px;
-    padding: 8px 12px;
+    padding: 6px 12px;
+    border-radius: 6px;
     cursor: pointer;
+    @media (hover: none) { padding: 10px 12px; }
 
     .dsCheck { flex: none; width: 1em; visibility: hidden; }
     .dsItemLabel { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+    // "Use dashboard segment": the segment it stands for right now
+    .dsItemSub {
+        display: block;
+        font-size: 12px;
+        line-height: 16px;
+        font-weight: normal;
+        color: ~"var(--theme-color-text-lighter, #646464)";
+    }
     // "Add a copy with this segment": shows while the mouse is on the row, on touch screens always
     .dsRowAction {
         flex: none;
@@ -411,8 +472,8 @@
 }
 
 // Link-style anchors under the segment menu ("New segment", "Add a copy ..."): a fixed icon column, the underline only
-// under the words.
-.dsLink {
+// under the words. In a maximised widget Matomo's dialog gives every link the text colour, so the menu is named too.
+.dashboardSegmentMenu .dsLink {
     color: ~"var(--theme-color-link, #1d72b8)";
     cursor: pointer;
     text-decoration: none;

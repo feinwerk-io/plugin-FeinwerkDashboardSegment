@@ -9,9 +9,7 @@
 
 namespace Piwik\Plugins\FeinwerkDashboardSegment;
 
-use Piwik\Common;
 use Piwik\Config;
-use Piwik\Db;
 use Piwik\Log;
 use Piwik\Option;
 use Piwik\Plugin\Manager;
@@ -27,68 +25,6 @@ use Piwik\Plugin\Manager;
 class PredecessorTakeover
 {
     public const PREDECESSOR = 'DashboardSegment';
-
-    /**
-     * Moves data Matomo stores under the plugin name. Called from install(), i.e. before
-     * this plugin creates its own tables.
-     */
-    public function migrateData(): void
-    {
-        // On a fresh install with no predecessor there is nothing to migrate; skip the full-table
-        // LIKE scans over report/user_dashboard/option (and the two settings UPDATEs) entirely.
-        if (!$this->predecessorWasPresent()) {
-            return;
-        }
-
-        $old = self::PREDECESSOR;
-        $new = 'FeinwerkDashboardSegment';
-
-        // Plugin, measurable and user settings are stored per plugin name.
-        foreach (['plugin_setting', 'site_setting'] as $table) {
-            Db::query(
-                'UPDATE IGNORE `' . Common::prefixTable($table) . '` SET plugin_name = ? WHERE plugin_name = ?',
-                [$new, $old]
-            );
-        }
-
-        // Scheduled email reports reference reports as "<Module>_<action>...".
-        $reportTable = Common::prefixTable('report');
-        $reports = Db::fetchAll("SELECT idreport, reports FROM `$reportTable` WHERE reports LIKE ?", ['%"' . $old . '\_%']);
-        foreach ($reports as $row) {
-            Db::query(
-                "UPDATE `$reportTable` SET reports = ? WHERE idreport = ?",
-                [str_replace('"' . $old . '_', '"' . $new . '_', $row['reports']), $row['idreport']]
-            );
-        }
-
-        // Dashboard layouts reference widgets by module and unique id.
-        $dashboardTable = Common::prefixTable('user_dashboard');
-        $dashboards = Db::fetchAll("SELECT login, iddashboard, layout FROM `$dashboardTable` WHERE layout LIKE ?", ['%' . $old . '%']);
-        foreach ($dashboards as $row) {
-            $layout = str_replace(
-                ['"module":"' . $old . '"', 'widget' . $old],
-                ['"module":"' . $new . '"', 'widget' . $new],
-                $row['layout']
-            );
-            Db::query(
-                "UPDATE `$dashboardTable` SET layout = ? WHERE login = ? AND iddashboard = ?",
-                [$layout, $row['login'], $row['iddashboard']]
-            );
-        }
-
-        // Remembered table/graph settings are keyed by "<login>_<Module>.<action>".
-        $optionTable = Common::prefixTable('option');
-        $options = Db::fetchAll(
-            "SELECT option_name FROM `$optionTable` WHERE option_name LIKE ?",
-            ['viewDataTableParameters\_%\_' . $old . '.%']
-        );
-        foreach ($options as $row) {
-            Db::query(
-                "UPDATE IGNORE `$optionTable` SET option_name = ? WHERE option_name = ?",
-                [str_replace('_' . $old . '.', '_' . $new . '.', $row['option_name']), $row['option_name']]
-            );
-        }
-    }
 
     /**
      * Deactivates and forgets the predecessor without running its uninstall(). Called once
@@ -132,26 +68,6 @@ class PredecessorTakeover
                 Log::warning('FeinwerkDashboardSegment: could not delete the folder of ' . $old . ': ' . $e->getMessage());
             }
         }
-    }
-
-    /**
-     * Whether the predecessor plugin was ever present on this instance. Any one signal is enough;
-     * a plugin that was installed always left its version option, so this never misses a real
-     * predecessor while skipping the migration on a clean install.
-     */
-    private function predecessorWasPresent(): bool
-    {
-        if (Option::get('version_' . self::PREDECESSOR) !== false) {
-            return true;
-        }
-        $config = Config::getInstance();
-        foreach (['Plugins', 'PluginsInstalled'] as $sectionName) {
-            $section = $config->$sectionName;
-            if (in_array(self::PREDECESSOR, $section[$sectionName] ?? [], true)) {
-                return true;
-            }
-        }
-        return $this->isPredecessorOnDisk();
     }
 
     private function isPredecessorOnDisk(): bool

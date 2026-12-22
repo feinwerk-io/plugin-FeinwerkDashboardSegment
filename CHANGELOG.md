@@ -1,5 +1,37 @@
 # Changelog
 
+## 5.7.0
+
+- When the conditions of a saved segment are changed in Matomo's segment editor, the widgets and default segments that use
+  it follow. A widget whose segment was deleted says so ("Mobile visits (deleted)", with a warning symbol), and its menu
+  shows that segment as the current choice.
+- Matomo's "Copy dashboard to user" takes the segments, time ranges and the default segment of the dashboard along.
+- The segment menus group the segments as Matomo's segment selector does: your own first, then the ones shared with you.
+  Super users see the private segments of other users in a group of their own, with the author in the tooltip.
+- The menus have the look of Matomo's own dropdowns, and the buttons in the widget header stay while their menu is open.
+- "Use dashboard segment" names the segment it stands for right now. The menu for a copy offers it too when the original
+  has a segment of its own: the copy then follows the dashboard.
+- While another segment is chosen at the top, the menu of the "Default segment" button starts with the way back to the
+  default, by its name ("Back to Mobile visits"). As long as no widget has a segment or time range of its own, the menu
+  mentions that widgets can have one.
+- A time range set through the API that is not in the menu, for example a fixed month, shows in the bar of the widget with
+  its dates. The menu marks it as the current choice, and a copy of the widget keeps it.
+- Segment names in widget headers stay inside narrow widgets: a long name ends with an ellipsis, the full name is in its
+  tooltip. The text of these labels is a little larger.
+- Together with Feinwerk Dashboard Sharing from version 5.5.0 on, a subscribed copy picks up changed segments and time
+  ranges every time it is opened; only the widgets whose settings changed load again.
+- Faster: the list of saved segments is loaded once per page instead of on every dashboard, and changing the default
+  segment no longer reloads widgets whose data stays the same.
+- A widget with a time range of its own no longer takes part in a comparison of periods chosen at the top: it compared,
+  for example, 30 days with a single day. The comparison of segments stays.
+- If the list of saved segments cannot be loaded, the menus say so and try again when you open them, instead of saying
+  that there are no saved segments.
+- A dashboard exported with Matomo's "Export as widget" shows no buttons of the plugin, as nothing could be saved there.
+- API: `idDashboard` below 1 and widget ids made of digits only are refused with HTTP 400, naming the parameter.
+- The notice for super users that dashboard sharing moved to Feinwerk Dashboard Sharing in October 2026 is gone.
+- The page for installing the Feinwerk Connector offers the install again where the connector's files cannot be read.
+- Spanish: "widget", as in Matomo itself.
+
 ## 5.6.0
 
 - A link or a bookmark to a dashboard keeps its segment: where the address contains a segment, the dashboard opens with

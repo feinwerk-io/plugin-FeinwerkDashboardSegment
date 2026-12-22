@@ -12,10 +12,13 @@ namespace Piwik\Plugins\FeinwerkDashboardSegment;
 use Piwik\Common;
 use Piwik\Container\StaticContainer;
 use Piwik\DataTable\Renderer\Json;
+use Piwik\Db;
 use Piwik\Nonce;
 use Piwik\Piwik;
 use Piwik\Plugin\Manager as PluginManager;
 use Piwik\Plugins\FeinwerkDashboardSegment\ConnectorInstaller\ConnectorInstaller;
+use Piwik\Plugins\FeinwerkDashboardSegment\Dao\WidgetSettings;
+use Piwik\Request;
 use Piwik\Url;
 use Piwik\View;
 
@@ -36,10 +39,9 @@ class Controller extends \Piwik\Plugin\Controller
     public function getSettings()
     {
         Piwik::checkUserIsNotAnonymous();
-        $idDashboard = Common::getRequestVar('idDashboard', 1, 'int');
-        $idSite      = Common::getRequestVar('idSite', 0, 'int');
+        $request = Request::fromRequest();
 
-        $settings = API::getInstance()->getWidgetSettings($idDashboard, $idSite);
+        $settings = API::getInstance()->getWidgetSettings($request->getIntegerParameter('idDashboard'), $request->getIntegerParameter('idSite', 0));
 
         $widgets = array();
         foreach ($settings['widgets'] as $uniqueId => $row) {
@@ -73,16 +75,16 @@ class Controller extends \Piwik\Plugin\Controller
         $this->checkTokenInUrl();
         Piwik::checkUserIsNotAnonymous();
 
-        $idDashboard    = Common::getRequestVar('idDashboard', 1, 'int');
-        $idSite         = Common::getRequestVar('idSite', 0, 'int');
-        $widgetUniqueId = Common::getRequestVar('widgetUniqueId', '', 'string');
-        // Read our value under a dedicated param name ('segmentValue'), NOT 'segment':
-        // ajaxHelper auto-injects the page's global 'segment'/'period'/'date' into every request,
-        // which would otherwise clobber the value we want to store.
-        // getRequestVar HTML-sanitizes (e.g. '>' => '&gt;'); reverse it to store the raw definition.
-        $segment        = Common::unsanitizeInputValue(Common::getRequestVar('segmentValue', '', 'string'));
-
-        API::getInstance()->setWidgetSegment($idDashboard, $idSite, $widgetUniqueId, $segment);
+        $request = Request::fromRequest();
+        // The value comes under its own name ('segmentValue', not 'segment'): ajaxHelper adds the page's 'segment',
+        // 'period' and 'date' to every request, which would otherwise replace it. Raw values: the definition is stored
+        // as written.
+        API::getInstance()->setWidgetSegment(
+            $request->getIntegerParameter('idDashboard'),
+            $request->getIntegerParameter('idSite', 0),
+            $request->getStringParameter('widgetUniqueId', ''),
+            $request->getStringParameter('segmentValue', '')
+        );
 
         Json::sendHeaderJSON();
         return json_encode(array('result' => 'success'));
@@ -93,14 +95,15 @@ class Controller extends \Piwik\Plugin\Controller
         $this->checkTokenInUrl();
         Piwik::checkUserIsNotAnonymous();
 
-        $idDashboard    = Common::getRequestVar('idDashboard', 1, 'int');
-        $idSite         = Common::getRequestVar('idSite', 0, 'int');
-        $widgetUniqueId = Common::getRequestVar('widgetUniqueId', '', 'string');
-        // Distinct names so ajaxHelper's auto 'period'/'date' don't clobber ours.
-        $period         = Common::getRequestVar('periodValue', '', 'string');
-        $date           = Common::getRequestVar('dateValue', '', 'string');
-
-        API::getInstance()->setWidgetPeriod($idDashboard, $idSite, $widgetUniqueId, $period, $date);
+        $request = Request::fromRequest();
+        // own names, as in saveWidgetSegment()
+        API::getInstance()->setWidgetPeriod(
+            $request->getIntegerParameter('idDashboard'),
+            $request->getIntegerParameter('idSite', 0),
+            $request->getStringParameter('widgetUniqueId', ''),
+            $request->getStringParameter('periodValue', ''),
+            $request->getStringParameter('dateValue', '')
+        );
 
         Json::sendHeaderJSON();
         return json_encode(array('result' => 'success'));
@@ -111,40 +114,90 @@ class Controller extends \Piwik\Plugin\Controller
         $this->checkTokenInUrl();
         Piwik::checkUserIsNotAnonymous();
 
-        $idDashboard = Common::getRequestVar('idDashboard', 1, 'int');
-        $idSite      = Common::getRequestVar('idSite', 0, 'int');
-        // See saveWidgetSegment(): read 'segmentValue' (not 'segment') and un-sanitize it.
-        $segment     = Common::unsanitizeInputValue(Common::getRequestVar('segmentValue', '', 'string'));
-
-        API::getInstance()->setDashboardDefaultSegment($idDashboard, $idSite, $segment);
+        $request = Request::fromRequest();
+        // see saveWidgetSegment()
+        API::getInstance()->setDashboardDefaultSegment(
+            $request->getIntegerParameter('idDashboard'),
+            $request->getIntegerParameter('idSite', 0),
+            $request->getStringParameter('segmentValue', '')
+        );
 
         Json::sendHeaderJSON();
         return json_encode(array('result' => 'success'));
     }
 
     /**
-     * Returns the segments available to the current (logged-in) user for a site, as
-     * [{definition, name}, ...]. Routed through this controller (not a direct module=API
-     * call) so it runs in the authenticated UI session instead of as the anonymous user.
+     * The saved segments the current (signed-in) user can pick for a site, for the plugin's menus, as
+     * [{definition, name, login, shared, deleted}, ...]: `login` who made it and `shared` whether it is visible to all
+     * users (the menus group and mark other users' segments as Matomo's segment selector does), then the segments
+     * deleted in Matomo's editor that the user's widgets or defaults on this site still use and the user could see, with
+     * `deleted` true (the widget says so), unless a saved segment has the same conditions. Routed through this controller (not a direct module=API call) so
+     * it runs in the authenticated UI session instead of as the anonymous user.
      */
     public function getSegments()
     {
         Piwik::checkUserIsNotAnonymous();
-        $idSite = Common::getRequestVar('idSite', 0, 'int');
-
-        $segments = \Piwik\Plugins\SegmentEditor\API::getInstance()->getAll($idSite ?: null);
+        $idSite = Request::fromRequest()->getIntegerParameter('idSite', 0);
 
         $result = array();
-        foreach ($segments as $segment) {
-            $result[] = array(
-                'definition' => $segment['definition'],
-                // Matomo stores the name HTML-escaped ("Visits &gt;10"); the menus set it as text, so it goes out decoded
-                'name'       => Common::unsanitizeInputValue((string) $segment['name']),
-            );
+        $known = array();
+        foreach (\Piwik\Plugins\SegmentEditor\API::getInstance()->getAll($idSite ?: null) as $segment) {
+            $known[(string) $segment['definition']] = true;
+            $result[] = self::segmentEntry($segment, false);
+        }
+        foreach ($this->deletedSegments($idSite) as $segment) {
+            if (isset($known[(string) $segment['definition']])) {
+                continue;
+            }
+            $known[(string) $segment['definition']] = true;
+            $result[] = self::segmentEntry($segment, true);
         }
 
         Json::sendHeaderJSON();
         return json_encode($result);
+    }
+
+    private static function segmentEntry(array $segment, bool $deleted): array
+    {
+        return array(
+            'definition' => (string) $segment['definition'],
+            // Matomo stores the name HTML-escaped ("Visits &gt;10"); the menus set it as text, so it goes out decoded
+            'name'       => Common::unsanitizeInputValue((string) $segment['name']),
+            'login'      => (string) $segment['login'],
+            'shared'     => (int) $segment['enable_all_users'] === 1,
+            'deleted'    => $deleted,
+        );
+    }
+
+    /**
+     * Segments deleted in Matomo's segment editor (Matomo keeps them, marked as deleted) that the current user's widgets
+     * or defaults on this site still use and the user could see there: their own and shared ones, every one for a super
+     * user. The newest first.
+     *
+     * @return array<int,array<string,mixed>>
+     */
+    private function deletedSegments(int $idSite): array
+    {
+        $inUse = $idSite > 0 ? (new WidgetSettings())->segmentsInUse(Piwik::getCurrentUserLogin(), $idSite) : array();
+        if (!$inUse) {
+            return array();
+        }
+        $where = array('`deleted` = 1', '`definition` IN (' . implode(', ', array_fill(0, count($inUse), '?')) . ')');
+        $bind = $inUse;
+        if ($idSite > 0) {
+            $where[] = '(`enable_only_idsite` = 0 OR `enable_only_idsite` = ?)';
+            $bind[] = $idSite;
+        }
+        if (!Piwik::hasUserSuperUserAccess()) {
+            // logins compared exactly: "anna" and "Anna" are two Matomo users
+            $where[] = '(CAST(`login` AS BINARY) = CAST(? AS BINARY) OR `enable_all_users` = 1)';
+            $bind[] = Piwik::getCurrentUserLogin();
+        }
+        return Db::fetchAll(
+            'SELECT `name`, `definition`, `login`, `enable_all_users` FROM ' . Common::prefixTable('segment')
+            . ' WHERE ' . implode(' AND ', $where) . ' ORDER BY `ts_last_edit` DESC',
+            $bind
+        );
     }
 
     /**
