@@ -118,7 +118,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    max-width: 200px;
+    max-width: 240px;
 }
 
 // Segment = blue, Period = amber, so the two override types are easy to tell apart. Light values are
@@ -200,21 +200,14 @@
     font-size: 14px;
     line-height: 20px;
     text-align: start; // inside a maximised widget Matomo's dialog sets justified text
-    min-width: ~"min(220px, calc(100vw - 16px))";
-    max-width: ~"calc(100vw - 16px)";
-    max-height: 380px; // the time range menu without scrolling, also with the 40 px rows of a touch screen
-    overflow-y: auto;
-}
-
-// The segment-picker variant: a search box on top, a scrollable item list, and a "New segment"
-// link at the bottom. (The period picker uses the plain menu above.)
-.dashboardSegmentMenu.dsSearchable {
-    display: flex;
+    display: flex; // what stands on top (the way back, a heading, the search), the list, which scrolls, links below it
     flex-direction: column;
     overflow: hidden;
     min-width: ~"min(260px, calc(100vw - 16px))";
     max-width: ~"min(360px, calc(100vw - 16px))";
-    max-height: 440px; // room for a few rows below a group heading
+    scroll-margin: 8px; // opened low on the page it does not end flush with the window
+    max-height: ~"min(512px, calc(100vh - 16px))"; // all time ranges without scrolling, also with one set through the API
+    @media (hover: none) { max-height: ~"min(620px, calc(100vh - 16px))"; } // with 40 px rows
 
     .dsMenuSearchWrap {
         flex: none;
@@ -242,6 +235,15 @@
         font-weight: bold;
         cursor: default;
     }
+    // a muted second line: what "Use dashboard segment" stands for right now, what a group is
+    .dsItemSub {
+        display: block;
+        font-size: 12px;
+        line-height: 16px;
+        font-weight: normal;
+        color: ~"var(--theme-color-text-lighter, #646464)";
+    }
+    .dsNoLine .dsMenuGroup { margin-top: 0; border-top: 0; }
     .dsMenuNote {
         flex: none;
         margin-top: 6px;
@@ -315,15 +317,7 @@
 
     .dsCheck { flex: none; width: 1em; visibility: hidden; }
     .dsItemLabel { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
-    // "Use dashboard segment": the segment it stands for right now
-    .dsItemSub {
-        display: block;
-        font-size: 12px;
-        line-height: 16px;
-        font-weight: normal;
-        color: ~"var(--theme-color-text-lighter, #646464)";
-    }
-    // "Add a copy with this segment": shows while the mouse is on the row, on touch screens always
+    // "Add a copy with this segment": shows while the mouse is on the row; on touch screens the link below the list does it
     .dsRowAction {
         flex: none;
         align-self: center;
@@ -343,15 +337,23 @@
             color: ~"var(--theme-color-text, #212121)";
             background: rgba(128, 128, 128, 0.25);
         }
-        // a finger needs more room: the rest of the row picks the segment
-        @media (hover: none) {
-            opacity: 1;
-            min-width: 40px;
-            min-height: 40px;
-            margin: -8px -12px -8px 0;
-        }
+        @media (hover: none) { display: none; }
     }
     &:hover .dsRowAction { opacity: 1; }
+    // a block of time ranges: a thin line above, as in Matomo's date picker
+    &.dsBlockStart:not(:first-child) {
+        position: relative;
+        margin-top: 9px;
+
+        &::before {
+            content: '';
+            position: absolute;
+            top: -5px;
+            left: 0;
+            right: 0;
+            border-top: 1px solid ~"var(--theme-color-border, #e0e0e0)";
+        }
+    }
 
     &:hover,
     &:focus {
@@ -387,11 +389,21 @@
 
     .dashboardSegmentDefaultIcon {
         float: none;
+
+        svg { display: block; width: 1em; height: 1em; }
+        &.icon-warning svg { display: none; } // the default was deleted: the warning sign instead
     }
 
-    // older Matomo 5 versions put the icon after the text in their own top controls
-    &.dashboardSegmentDefault--iconAfter .dashboardSegmentDefaultIcon {
-        order: 2;
+    // older Matomo 5 versions put the icon after the text in their own top controls, 6px away and in line with the capitals
+    &.dashboardSegmentDefault--iconAfter {
+        .dashboardSegmentDefaultValue { gap: 0; }
+
+        .dashboardSegmentDefaultIcon {
+            order: 2;
+            padding-left: 6px;
+
+            svg { position: relative; top: -1px; }
+        }
     }
 
     // the label keeps its width, the name takes what is left (at most 16em) and ends with an ellipsis when cut; the

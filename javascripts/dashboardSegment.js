@@ -18,17 +18,39 @@
     var NONE = '__none__';
     // Request parameter of a widget set to "No segment (all data)", see applyAction()
     var NO_SEGMENT_PARAM = 'fwdsNoSegment';
+    // The symbol of the "Default segment" button: a pin, for the segment that stays with this dashboard. Matomo's own segment
+    // selector stands right beside it with the segment symbol. Drawn here, Matomo's icon font has none.
+    var PIN = '<svg viewBox="2 2 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false">'
+        + '<path d="M8 3h8M9.5 3v6.5L6 13.5V15h12v-1.5L14.5 9.5V3M12 15v6"/></svg>';
 
-    // Period presets: key -> Matomo period/date pair + translation key.
+    // Period presets: key -> Matomo period/date pair + translation key, in the order and blocks of Matomo's own date
+    // picker (`block`: a line above the row).
     var PERIOD_PRESETS = [
-        { key: 'today',     period: 'day',   date: 'today',     label: 'FeinwerkDashboardSegment_PeriodToday' },
+        { key: 'today',     period: 'day',   date: 'today',     label: 'FeinwerkDashboardSegment_PeriodToday', block: true },
         { key: 'yesterday', period: 'day',   date: 'yesterday', label: 'FeinwerkDashboardSegment_PeriodYesterday' },
-        { key: 'last7',     period: 'range', date: 'last7',     label: 'FeinwerkDashboardSegment_PeriodLast7' },
+        { key: 'last7',     period: 'range', date: 'last7',     label: 'FeinwerkDashboardSegment_PeriodLast7', block: true },
         { key: 'last30',    period: 'range', date: 'last30',    label: 'FeinwerkDashboardSegment_PeriodLast30' },
-        { key: 'week',      period: 'week',  date: 'today',     label: 'FeinwerkDashboardSegment_PeriodWeek' },
+        { key: 'last90',    period: 'range', date: 'last90',    label: 'FeinwerkDashboardSegment_PeriodLast90' },
+        { key: 'lastWeek',  period: 'week',  date: 'lastWeek',  label: 'FeinwerkDashboardSegment_PeriodLastWeek', block: true },
+        { key: 'lastMonth', period: 'month', date: 'lastMonth', label: 'FeinwerkDashboardSegment_PeriodLastMonth' },
+        { key: 'lastYear',  period: 'year',  date: 'lastYear',  label: 'FeinwerkDashboardSegment_PeriodLastYear' },
+        { key: 'week',      period: 'week',  date: 'today',     label: 'FeinwerkDashboardSegment_PeriodWeek', block: true },
         { key: 'month',     period: 'month', date: 'today',     label: 'FeinwerkDashboardSegment_PeriodMonth' },
         { key: 'year',      period: 'year',  date: 'today',     label: 'FeinwerkDashboardSegment_PeriodYear' }
     ];
+    // The date a widget request gets. "Last week, month, year" goes out as the first day of that period, from Matomo's
+    // calendar in the browser (time zone of the website): Matomo's server counts back from today, so on the 31st "last
+    // month" can be the current one ("31 November" is the 1st of December).
+    function requestDate(period, date) {
+        if (!/^last(Week|Month|Year)$/.test(date)) { return date; }
+        try {
+            var first = window.CoreHome.Periods.parse(period, date).getDateRange()[0];
+            var two = function (n) { return (n < 10 ? '0' : '') + n; };
+            return first.getFullYear() + '-' + two(first.getMonth() + 1) + '-' + two(first.getDate());
+        } catch (e) {
+            return date; // Matomo knows these words too
+        }
+    }
     function presetByKey(key) {
         var found = null;
         PERIOD_PRESETS.forEach(function (p) { if (p.key === key) { found = p; } });
@@ -138,6 +160,20 @@
         } catch (e) {
             if (window.console) { window.console.error('FeinwerkDashboardSegment:', message); }
         }
+    }
+
+    // A notice for the page as it loads again: kept for a moment in this tab, shown once
+    var KEPT_NOTICE = 'fwdsNotice';
+    function keepNotice(message, context) {
+        try { window.sessionStorage.setItem(KEPT_NOTICE, JSON.stringify({ message: message, context: context, at: Date.now() })); } catch (e) { /* no notice */ }
+    }
+    function showKeptNotice() {
+        var kept = null;
+        try {
+            kept = JSON.parse(window.sessionStorage.getItem(KEPT_NOTICE) || 'null');
+            window.sessionStorage.removeItem(KEPT_NOTICE);
+        } catch (e) { return; }
+        if (kept && Date.now() - kept.at < 60000) { notify(kept.message, kept.context); }
     }
 
     // A text (a segment name) inside a notification, which Matomo shows as HTML
@@ -274,9 +310,15 @@
     FeinwerkDashboardSegment.periodItems = function (current, instanceId) {
         var items = [{ label: _pk_translate('FeinwerkDashboardSegment_InheritPeriod'), value: '' }];
         var shown = current === OWN_PERIOD ? this.periodShown(instanceId) : null;
-        if (shown) { items.push({ label: shown.label, value: OWN_PERIOD, title: shown.dates ? shown.label + '\n' + shown.dates : '' }); }
-        PERIOD_PRESETS.forEach(function (p) { items.push({ label: _pk_translate(p.label), value: p.key }); });
+        if (shown) { items.push({ label: shown.label, value: OWN_PERIOD, title: shown.dates ? shown.label + '\n' + shown.dates : '', noAction: true }); }
+        PERIOD_PRESETS.forEach(function (p) { items.push({ label: _pk_translate(p.label), value: p.key, block: !!p.block }); });
         return items;
+    };
+
+    // The rows of the menu "Time range for the copy": "Use dashboard time range" only where the original has its own
+    FeinwerkDashboardSegment.periodCopyItems = function (instanceId) {
+        var items = this.periodItems('', instanceId);
+        return this.periodFor(instanceId) ? items : items.slice(1);
     };
 
     // ---- core wrapper -----------------------------------------------------------------------
@@ -448,7 +490,7 @@
                 var p = self.periodFor(instanceId);
                 if (p && p.period) {
                     params.period = p.period;
-                    params.date = p.date;
+                    params.date = requestDate(p.period, p.date);
                     // a comparison of periods at the top belongs to the time range of the page: with a range of its own the
                     // widget would show, for example, 30 days against one day
                     delete params.comparePeriods;
@@ -1039,7 +1081,10 @@
             });
         }
         dsAjax('getSegments', {}).then(function (list) {
-            answer((list || []).map(function (s) {
+            self.starters = (list || []).filter(function (s) { return !!s.starter; }).map(function (s) {
+                return { key: s.starter, name: s.name, definition: s.definition };
+            });
+            answer((list || []).filter(function (s) { return !s.starter; }).map(function (s) {
                 return { definition: s.definition, name: s.name, login: s.login, shared: !!s.shared, deleted: !!s.deleted };
             }));
         }, function () { answer(null); });
@@ -1071,7 +1116,7 @@
     // picking that row changes nothing
     FeinwerkDashboardSegment.withCurrent = function (items, current) {
         if (!current || current === NONE || items.some(function (i) { return i.value === current; })) { return items; }
-        // no copy symbol on it: a copy never takes a deleted segment, nor one the menus do not offer
+        // no copy symbol on it: a segment for a copy is picked from those the menus offer
         return items.slice(0, 2).concat([{ label: this.segmentName(current), value: current, noAction: true }], items.slice(2));
     };
 
@@ -1120,7 +1165,7 @@
     FeinwerkDashboardSegment.defaultMenuNote = function () {
         var widgets = this.settings.widgets || {};
         var any = Object.keys(widgets).some(function (id) { return !!(widgets[id] && (widgets[id].segment || widgets[id].period)); });
-        return any ? null : _pk_translate('FeinwerkDashboardSegment_DashboardSegmentTooltip');
+        return any ? null : _pk_translate('FeinwerkDashboardSegment_TableSegmentHint');
     };
 
     // The first row of the default menu while another segment is at the top: back to the default, by its name
@@ -1227,7 +1272,7 @@
                 if (entry === dashboardEntry && entryApplied !== entry && read === settingsRead) { applyAfterFetch(); }
                 return unlessLeft(true);
             }, function () {
-                if (entry === dashboardEntry) { notify(_pk_translate('FeinwerkDashboardSegment_SavedReloadHint'), 'warning'); }
+                if (!quiet && entry === dashboardEntry) { notify(_pk_translate('FeinwerkDashboardSegment_SavedReloadHint'), 'warning'); }
                 return unlessLeft(false);
             });
         }, function () {
@@ -1236,12 +1281,13 @@
         });
     }
 
-    FeinwerkDashboardSegment.saveWidget = function (instanceId, segment) {
+    // `quiet`: the caller reports a failure itself
+    FeinwerkDashboardSegment.saveWidget = function (instanceId, segment, quiet) {
         var id = this.idDashboard;
         if (id === null || !instanceId) { return window.$.Deferred().resolve(false).promise(); }
         return saveAndRefetch('saveWidgetSegment',
             { idDashboard: id, idSite: currentIdSite(), widgetUniqueId: instanceId },
-            { segmentValue: segment });
+            { segmentValue: segment }, quiet);
     };
 
     // `period`: a preset key, a stored time range { period, date } (a copy keeps its original's), or '' to follow the
@@ -1320,6 +1366,7 @@
     function showMenu($opener, options) {
         if (activeMenu && activeMenu.opener === $opener[0]) { closeActiveMenu(true); return; } // the same button again
         closeActiveMenu(false);
+        menuAsked++; // a segment menu still waiting for its list does not open over this one
 
         var listId = 'fwds-menu-' + (++menuSeq);
         var $menu = window.$('<div class="dashboardSegmentMenu"></div>');
@@ -1363,8 +1410,10 @@
             if (it.group) { // a heading: the rows after it form a group, as in Matomo's segment selector
                 var groupId = listId + '-g' + groups.length;
                 $into = window.$('<div role="group"></div>').attr('aria-labelledby', groupId)
-                    .append(window.$('<div class="dsMenuGroup" role="presentation"></div>').attr('id', groupId).text(it.group));
-                group = { $el: $into, rows: [] };
+                    .append(window.$('<div class="dsMenuGroup" role="presentation"></div>')
+                        .append(window.$('<span></span>').attr('id', groupId).text(it.group))
+                        .append(it.sub ? window.$('<span class="dsItemSub"></span>').attr('id', groupId + '-sub').text(it.sub) : null));
+                group = { $el: $into, rows: [], sub: it.sub ? groupId + '-sub' : null };
                 groups.push(group);
                 $list.append($into);
                 return;
@@ -1377,6 +1426,8 @@
                 .append(window.$('<span class="dsItemLabel"></span>').text(it.label)
                     .append(it.sub ? window.$('<span class="dsItemSub"></span>').text(it.sub) : null));
             if (isActive) { $r.addClass('active'); }
+            if (group && group.sub) { $r.attr('aria-describedby', group.sub); } // what a pick in this group does
+            if (it.block) { $r.addClass('dsBlockStart'); }
             if (it.title) { $r.attr('title', it.title); }
             if (options.rowAction && it.value && !it.noAction) {
                 $r.append(window.$('<span class="dsRowAction" aria-hidden="true"></span>')
@@ -1399,7 +1450,7 @@
                 }
                 else if (e.key === 'ArrowUp') {
                     e.preventDefault();
-                    if (at <= 0 && $search) { $search[0].focus(); } else { focusRow(at - 1); }
+                    if (at <= 0 && ($search || options.headLink)) { ($search || options.headLink)[0].focus(); } else { focusRow(at - 1); }
                 }
                 else if (e.key === 'Home') { e.preventDefault(); focusRow(0); }
                 else if (e.key === 'End') { e.preventDefault(); focusRow(list.length - 1); }
@@ -1415,6 +1466,7 @@
             $menu.append(window.$('<div class="dsMenuHeading"></div>').attr('id', headingId).text(options.heading));
         } else if (options.describe) {
             $menu.append(window.$('<div class="fwds-srOnly"></div>').attr('id', headingId).text(options.describe));
+            if (!options.search) { $list.attr('aria-describedby', headingId); } // else with the search field
         }
         if (options.headLink) {
             options.headLink.on('keydown', function (e) {
@@ -1426,7 +1478,6 @@
             $menu.append(options.headLink);
         }
         if (options.search) {
-            $menu.addClass('dsSearchable');
             $search = window.$('<input type="text" class="dsMenuSearch browser-default" />')
                 .attr('placeholder', options.search)
                 .attr('aria-label', options.search)
@@ -1442,9 +1493,12 @@
                     $r.css('display', hit ? '' : 'none');
                     if (hit) { hits++; }
                 });
+                // a heading's line parts it from the rows above, so the first one on show has none
+                var above = visibleRows().some(function ($r) { return !groups.some(function (g) { return g.rows.indexOf($r) !== -1; }); });
                 groups.forEach(function (g) {
                     var shown = g.rows.some(function ($r) { return $r.css('display') !== 'none'; });
-                    g.$el.css('display', shown ? '' : 'none');
+                    g.$el.css('display', shown ? '' : 'none').toggleClass('dsNoLine', !above);
+                    above = above || shown;
                 });
                 // a search without a match says so ("New segment" stays below it)
                 if (hits) { $none.hide().text(''); } else { $none.text(options.noMatch || '').show(); }
@@ -1508,7 +1562,8 @@
             window.$(document).on('keydown.dsMenu', function (e) {
                 if (e.key === 'Escape' || e.keyCode === 27) { e.preventDefault(); close(true); }
             });
-            if ($search) { $search[0].focus(); return; }
+            // not on a touch screen: the keyboard would open over the list
+            if ($search && !(window.matchMedia && window.matchMedia('(hover: none)').matches)) { $search[0].focus(); return; }
             var current = rows.filter(function ($r) { return $r.hasClass('active'); })[0];
             if (current) { current[0].focus(); } else { focusRow(0); }
         }, 0);
@@ -1545,9 +1600,117 @@
         try { $content.dialog('close'); } catch (e) { /* not a dialog any more */ }
     }
 
+    // An action above or below a menu's list. Matomo's own icon font, not an emoji: without an emoji font a browser shows
+    // an empty box.
+    function menuLink(className, icon, text) {
+        return window.$('<a href="javascript:;" role="button" class="dsLink"></a>').addClass(className)
+            .append(window.$('<span aria-hidden="true"></span>').addClass(icon))
+            .append(window.$('<span class="dsLinkText"></span>').text(text));
+    }
+
+    // "Add a copy with another ..." under a widget's menu: opens the menu for the copy, on the same button
+    function copyLink($anchor, textKey, open) {
+        var $copy = menuLink('dsAddCopy', 'icon-content-copy', _pk_translate(textKey));
+        $copy.on('click', function () {
+            closeActiveMenu(false);
+            leaveMaximised($anchor);
+            window.setTimeout(open, 0); // after this menu has closed
+        });
+        return $copy;
+    }
+
+    // the symbol at the end of a row: a copy with that row's segment or time range at once
+    function copySymbol($anchor, titleKey, copyWith) {
+        return {
+            icon: 'icon-content-copy',
+            title: _pk_translate(titleKey),
+            run: function (value) {
+                leaveMaximised($anchor);
+                window.setTimeout(function () { copyWith(value); }, 0);
+            }
+        };
+    }
+
+    // ---- ready-made segments ----------------------------------------------------------------
+    // On a website without saved segments the menus offer a few common ones (mobile visitors, visitors from search
+    // engines ...); which ones, the server says with the segment list. A pick creates the segment in Matomo, as the
+    // user's own one, and goes on with it like any other.
+    var STARTER = 'starter:'; // + key: the value of such a row
+    var creating = {};        // key => the request on its way: a second pick meanwhile waits for the same one
+    var createdHere = {};     // conditions of the segments created since the page loaded
+
+    FeinwerkDashboardSegment.starterItems = function () {
+        if (!this.starters || !this.starters.length) { return []; }
+        return [{ group: _pk_translate('FeinwerkDashboardSegment_ReadyMadeSegments'), sub: _pk_translate('FeinwerkDashboardSegment_ReadyMadeSegmentsNote') }]
+            .concat(this.starters.map(function (o) { return { label: o.name, value: STARTER + o.key }; }));
+    };
+
+    // Resolves with { definition, later } of the segment now saved in Matomo (later: its figures come with the next
+    // archiving run only), or null (the user was told)
+    FeinwerkDashboardSegment.createStarter = function (key) {
+        var self = this;
+        if (creating[key]) { return creating[key]; }
+        creating[key] = dsAjax('createStarterSegment', { idSite: currentIdSite() }, { starterKey: key }, true).then(function (s) {
+            delete creating[key];
+            if (!s || !s.definition) { notifySaveError(); return null; }
+            self.starters = (self.starters || []).filter(function (o) { return o.key !== key; });
+            self.segments = (self.segments || []).filter(function (o) { return o.definition !== s.definition; })
+                .concat([{ definition: s.definition, name: s.name, login: s.login, shared: !!s.shared, deleted: false }]);
+            createdHere[s.definition] = true;
+            return { definition: s.definition, later: !!s.later };
+        }, function () {
+            delete creating[key];
+            notifySaveError();
+            return null;
+        });
+        return creating[key];
+    };
+
+    // The pick of a row goes on: go(definition, created), after the ready-made segment the row stands for was created
+    // (created: { later }, else null). Not when the user has left the dashboard meanwhile. $anchor: the button of the menu;
+    // its widget shows Matomo's loading sign until the answer, and the same pick once more meanwhile changes nothing.
+    FeinwerkDashboardSegment.withDefinition = function (value, go, $anchor) {
+        if (String(value).indexOf(STARTER) !== 0) { go(value, null); return Promise.resolve(); }
+        var entry = dashboardEntry;
+        var button = $anchor[0];
+        var $content = $anchor.closest('[widgetId]').find('.widgetContent');
+        if (button.fwdsCreating === value) { return Promise.resolve(); }
+        button.fwdsCreating = value;
+        $content.addClass('loading');
+        return this.createStarter(String(value).slice(STARTER.length)).then(function (created) {
+            if (button.fwdsCreating === value) { // not while a later pick of another row is on its way
+                button.fwdsCreating = null;
+                $content.removeClass('loading');
+            }
+            if (created && entry === dashboardEntry) { go(created.definition, created); }
+        });
+    };
+
+    function createdNote(created, otherwise, definition) {
+        return _pk_translate(created.later ? 'FeinwerkDashboardSegment_NewSegmentLater' : otherwise,
+            [htmlText(FeinwerkDashboardSegment.segmentName(definition))]);
+    }
+
+    // What a segment menu lists, as soon as the list is there: open(segments, starterRows). Not after the user has left the
+    // dashboard (a pick would go to the next one) or has opened another menu meanwhile, and once after an impatient second
+    // click; not on a dashboard shared read-only, either.
+    var menuAsked = 0;
+    FeinwerkDashboardSegment.forSegmentMenu = function (open) {
+        var entry = dashboardEntry;
+        var asked = ++menuAsked;
+        FeinwerkDashboardSegment.loadSegments(function (segments) {
+            if (entry !== dashboardEntry || asked !== menuAsked || isReadOnlyDashboard()) { return; }
+            open(segments, FeinwerkDashboardSegment.starterItems());
+        }, true);
+    };
+
+    function hasSaved(segments) {
+        return (segments || []).some(function (s) { return !s.deleted; });
+    }
+
     // Under an empty list: why it is empty
     function segmentsNote(segments) {
-        if ((segments || []).some(function (s) { return !s.deleted; })) { return null; }
+        if (hasSaved(segments)) { return null; }
         return _pk_translate(segmentsFailed ? 'FeinwerkDashboardSegment_SegmentsNotLoaded' : 'FeinwerkDashboardSegment_NoSavedSegments');
     }
 
@@ -1558,15 +1721,13 @@
 
     function openSegmentMenu($anchor, current, onPick, emptyKey, label, extras) {
         extras = extras || {};
-        var entry = dashboardEntry;
-        FeinwerkDashboardSegment.loadSegments(function (segments) {
-            if (entry !== dashboardEntry) { return; } // the user left the dashboard meanwhile: a pick would go to the next one
+        FeinwerkDashboardSegment.forSegmentMenu(function (segments, starterRows) {
             var items = [
                 { label: _pk_translate(emptyKey || 'FeinwerkDashboardSegment_InheritDefault'), value: '' },
                 { label: _pk_translate('FeinwerkDashboardSegment_NoSegment'), value: NONE }
             ];
             if (extras.nameInherited) { items[0].sub = FeinwerkDashboardSegment.topSegmentName(); }
-            var offered = items.concat(FeinwerkDashboardSegment.segmentItems(segments));
+            var offered = items.concat(FeinwerkDashboardSegment.segmentItems(segments), starterRows);
             items = FeinwerkDashboardSegment.withCurrent(offered, current);
             var kept = items.length > offered.length;
 
@@ -1580,19 +1741,14 @@
                 describe = _pk_translate('FeinwerkDashboardSegment_SegmentAtTop', [extras.atTop
                     ? FeinwerkDashboardSegment.segmentName(savedDefinition(segments, extras.atTop))
                     : _pk_translate('SegmentEditor_DefaultAllVisits')]) + '. ' + FeinwerkDashboardSegment.backToLabel();
-                $back = window.$('<a href="javascript:;" class="dsLink dsBackToDefault"></a>')
-                    .append(window.$('<span class="icon-replay" aria-hidden="true"></span>'))
-                    .append(window.$('<span class="dsLinkText"></span>').text(FeinwerkDashboardSegment.backToLabel()));
+                $back = menuLink('dsBackToDefault', 'icon-replay', FeinwerkDashboardSegment.backToLabel());
                 $back.on('click', function () {
                     closeActiveMenu(true);
                     extras.backToDefault();
                 });
             }
             if (segmentEditorAvailable()) {
-                // Matomo's own icon font, not an emoji: without an emoji font a browser shows an empty box
-                var $new = window.$('<a href="javascript:;" class="dsLink dsNewSegment"></a>')
-                    .append(window.$('<span class="icon-add" aria-hidden="true"></span>'))
-                    .append(window.$('<span class="dsLinkText"></span>').text(_pk_translate('FeinwerkDashboardSegment_NewSegment')));
+                var $new = menuLink('dsNewSegment', 'icon-add', _pk_translate('FeinwerkDashboardSegment_NewSegment'));
                 $new.on('click', function () {
                     leaveMaximised($anchor);
                     if (extras.newFor) { FeinwerkDashboardSegment.startNewSegmentFor(extras.newFor()); }
@@ -1600,43 +1756,29 @@
                 });
                 footers.push($new);
             }
-            if (extras.copy) {
-                var $copy = window.$('<a href="javascript:;" class="dsLink dsAddCopy"></a>')
-                    .append(window.$('<span class="icon-content-copy" aria-hidden="true"></span>'))
-                    .append(window.$('<span class="dsLinkText"></span>').text(_pk_translate('FeinwerkDashboardSegment_AddCopyWithSegment')));
-                $copy.on('click', function () {
-                    closeActiveMenu(false);
-                    leaveMaximised($anchor);
-                    window.setTimeout(extras.copy, 0); // after this menu has closed: the copy's menu opens on the same button
-                });
-                footers.push($copy);
-            }
+            // only where there is a segment to choose for the copy
+            if (extras.copy && (hasSaved(segments) || starterRows.length)) { footers.push(copyLink($anchor, 'FeinwerkDashboardSegment_AddCopyWithSegment', extras.copy)); }
             showMenu($anchor, {
                 label: label || _pk_translate('FeinwerkDashboardSegment_PickSegment'),
                 describe: describe,
                 headLink: $back,
-                rowAction: extras.copyWith ? {
-                    icon: 'icon-content-copy',
-                    title: _pk_translate('FeinwerkDashboardSegment_CopyWithThisSegment'),
-                    run: function (value) {
-                        leaveMaximised($anchor);
-                        window.setTimeout(function () { extras.copyWith(value); }, 0);
-                    }
-                } : null,
+                rowAction: extras.copyWith ? copySymbol($anchor, 'FeinwerkDashboardSegment_CopyWithThisSegment', function (value) {
+                    FeinwerkDashboardSegment.withDefinition(value, extras.copyWith, $anchor);
+                }) : null,
                 items: items,
                 current: current,
-                search: _pk_translate('FeinwerkDashboardSegment_SearchSegments'),
+                search: hasSaved(segments) ? _pk_translate('FeinwerkDashboardSegment_SearchSegments') : null,
                 noMatch: _pk_translate('FeinwerkDashboardSegment_NoMatchingSegment'),
-                note: segmentsNote(segments) || extras.note || null,
+                note: (starterRows.length ? null : segmentsNote(segments)) || extras.note || null, // the offer explains itself
                 footers: footers,
                 // the row of a current choice the menu does not offer keeps it: nothing to save, no reload; in the default
                 // menu while another segment is at the top it leads back to the default, as a pick of the current row does
                 onPick: function (value) {
-                    if (!(kept && value === current)) { onPick(value); return; }
+                    if (!(kept && value === current)) { FeinwerkDashboardSegment.withDefinition(value, onPick, $anchor); return; }
                     if (extras.backToDefault) { extras.backToDefault(); }
                 }
             });
-        }, true);
+        });
     }
 
     // ---- a segment made with "New segment" goes to the widget (or the default) it was made for ----------------
@@ -1783,29 +1925,38 @@
     // Matomo's own dashboard API adds the widget (dashboard('addWidget')); the copy gets its
     // instance id and its segment (and the original's time range) before its first load, moves under the original, and
     // a parameter change makes Matomo save that order in the layout.
-    FeinwerkDashboardSegment.addCopyWithSegment = function (widget, segment) {
+    // `change`: { segment } (a definition, NONE or '' = the dashboard's) or { period } (a key of the time range menu or
+    // '' = the dashboard's); the rest is as in the original.
+    FeinwerkDashboardSegment.addCopyOf = function (widget, change) {
         var self = this;
         var $orig = widget.element;
         var $area = window.$('#dashboardWidgetsArea');
         var $col = $orig.closest('.col');
         if (!$area.length || !$col.length || typeof $area.dashboard !== 'function') { return Promise.resolve(false); }
         var id = newInstanceId();
-        var period = self.periodFor(instanceIdOf(widget)); // a time range outside the menu too
+        var original = instanceIdOf(widget);
+        var withPeriod = change.period !== undefined;
+        var segment = withPeriod ? self.currentWidgetValue(original) : change.segment;
+        var period = withPeriod ? change.period : self.periodFor(original); // a time range outside the menu too
         var params = window.$.extend({}, widget.widgetParameters);
         delete params.segment;
         params.dsSegId = id;
-        return self.saveWidget(id, segment).then(function (saved) {
-            return saved ? self.copyTimeRange(id, period) : false;
+        // nothing stays behind for a copy that does not come; the caller tells the user, once
+        function forget() {
+            if (segment) { self.saveWidget(id, '', true); }
+            if (period) { self.saveWidgetPeriod(id, '', true); }
+            return false;
+        }
+        return self.saveWidget(id, segment, true).then(function (saved) {
+            if (!saved) { return forget(); }
+            if (!withPeriod) { return self.copyTimeRange(id, period); }
+            return period ? self.saveWidgetPeriod(id, period, true).then(function (ok) { return ok || forget(); }) : true;
         }).then(function (saved) {
             if (!saved) { return false; }
             var before = $col.children('[widgetId]').length;
             $area.dashboard('addWidget', widget.uniqueId, $col.index() + 1, params, false, false);
             var $copy = $col.children('[widgetId]').last();
-            if ($col.children('[widgetId]').length <= before || !$copy.length) {
-                self.saveWidget(id, '');
-                if (period) { self.saveWidgetPeriod(id, ''); }
-                return false;
-            }
+            if ($col.children('[widgetId]').length <= before || !$copy.length) { return forget(); }
             $copy.insertAfter($orig);
             // addWidget saved the layout with the copy at the end of the column; a parameter change saves the new order,
             // a moment later so it does not overtake that save
@@ -1813,46 +1964,65 @@
                 try { $copy.dashboardWidget('setParameters', { dsSegId: id }); } catch (e) { /* saved with the next change */ }
             }, 800);
             if ($copy[0] && typeof $copy[0].scrollIntoView === 'function') { $copy[0].scrollIntoView({ block: 'nearest' }); }
-            notify(segment === '' ? _pk_translate('FeinwerkDashboardSegment_CopyAddedFollowing')
-                : _pk_translate('FeinwerkDashboardSegment_CopyAdded', [htmlText(segment === NONE ? _pk_translate('FeinwerkDashboardSegment_NoSegment') : self.segmentName(segment))]), 'success');
+            if (withPeriod) {
+                notify(period ? _pk_translate('FeinwerkDashboardSegment_CopyAddedPeriod', [_pk_translate(presetByKey(period).label)])
+                    : _pk_translate('FeinwerkDashboardSegment_CopyAddedFollowingPeriod'), 'success');
+            } else {
+                notify(segment === '' ? _pk_translate('FeinwerkDashboardSegment_CopyAddedFollowing')
+                    : _pk_translate('FeinwerkDashboardSegment_CopyAdded', [htmlText(segment === NONE ? _pk_translate('FeinwerkDashboardSegment_NoSegment') : self.segmentName(segment))]), 'success');
+            }
             return true;
         });
     };
 
-    function addCopy(widget, segment) {
-        FeinwerkDashboardSegment.addCopyWithSegment(widget, segment).then(function (added) {
-            if (!added) { notifySaveError(); }
+    // `created`: the copy's segment was created for it (withDefinition)
+    function addCopy(widget, change, created) {
+        FeinwerkDashboardSegment.addCopyOf(widget, change).then(function (added) {
+            if (!added) { notifySaveError(); return; }
+            if (created && created.later) { notify(createdNote(created, '', change.segment), 'info'); }
         });
     }
 
     function openCopyMenu($anchor, widget) {
-        var entry = dashboardEntry;
-        FeinwerkDashboardSegment.loadSegments(function (segments) {
-            if (entry !== dashboardEntry) { return; } // as in openSegmentMenu()
-            var items = FeinwerkDashboardSegment.copyItems(instanceIdOf(widget), segments);
+        FeinwerkDashboardSegment.forSegmentMenu(function (segments, starterRows) {
+            var items = FeinwerkDashboardSegment.copyItems(instanceIdOf(widget), segments).concat(starterRows);
             showMenu($anchor, {
                 label: _pk_translate('FeinwerkDashboardSegment_SegmentForCopy'),
                 heading: _pk_translate('FeinwerkDashboardSegment_SegmentForCopy'),
                 items: items,
                 current: FeinwerkDashboardSegment.currentWidgetValue(instanceIdOf(widget)) || null, // the original's own
-                search: _pk_translate('FeinwerkDashboardSegment_SearchSegments'),
+                search: hasSaved(segments) ? _pk_translate('FeinwerkDashboardSegment_SearchSegments') : null,
                 noMatch: _pk_translate('FeinwerkDashboardSegment_NoMatchingSegment'),
-                note: segmentsNote(segments),
+                note: starterRows.length ? null : segmentsNote(segments),
                 footers: [],
-                onPick: function (value) { addCopy(widget, value);
+                onPick: function (value) {
+                    FeinwerkDashboardSegment.withDefinition(value, function (definition, created) { addCopy(widget, { segment: definition }, created); }, $anchor);
                 }
             });
-        }, true);
+        });
     }
 
-    function openPeriodMenu($anchor, current, onPick, instanceId) {
+    function openPeriodMenu($anchor, current, onPick, widget) {
         showMenu($anchor, {
             label: _pk_translate('FeinwerkDashboardSegment_PickPeriod'),
-            items: FeinwerkDashboardSegment.periodItems(current, instanceId),
+            items: FeinwerkDashboardSegment.periodItems(current, instanceIdOf(widget)),
             current: current,
             search: null,
-            footers: [],
+            rowAction: copySymbol($anchor, 'FeinwerkDashboardSegment_CopyWithThisPeriod', function (key) { addCopy(widget, { period: key }); }),
+            footers: [copyLink($anchor, 'FeinwerkDashboardSegment_AddCopyWithPeriod', function () { openPeriodCopyMenu($anchor, widget); })],
             onPick: onPick
+        });
+    }
+
+    function openPeriodCopyMenu($anchor, widget) {
+        showMenu($anchor, {
+            label: _pk_translate('FeinwerkDashboardSegment_PeriodForCopy'),
+            heading: _pk_translate('FeinwerkDashboardSegment_PeriodForCopy'),
+            items: FeinwerkDashboardSegment.periodCopyItems(instanceIdOf(widget)),
+            current: FeinwerkDashboardSegment.currentPeriodKey(instanceIdOf(widget)) || null, // the original's own
+            search: null,
+            footers: [],
+            onPick: function (key) { addCopy(widget, { period: key }); }
         });
     }
 
@@ -2051,16 +2221,19 @@
         var $segBtn = widgetButton('dashboardSegmentButton', 'icon-segment', 'FeinwerkDashboardSegment_PickSegment');
         $segBtn.on('click', function (e) {
             e.stopPropagation();
-            openSegmentMenu($segBtn, FeinwerkDashboardSegment.currentWidgetValue(instanceIdOf(widget)), function (value) {
+            openSegmentMenu($segBtn, FeinwerkDashboardSegment.currentWidgetValue(instanceIdOf(widget)), function (value, created) {
                 var id = ensureInstanceId(widget);
                 FeinwerkDashboardSegment.saveWidget(id, value).then(function (saved) {
-                    if (saved) { refreshBar(widget.element); reloadWidgetEl(widget.element); }
+                    if (!saved) { return; }
+                    refreshBar(widget.element);
+                    reloadWidgetEl(widget.element);
+                    if (created) { notify(createdNote(created, 'FeinwerkDashboardSegment_NewSegmentForWidget', value), created.later ? 'info' : 'success'); }
                 });
             }, null, null, {
                 newFor: function () { return ensureInstanceId(widget); },
                 nameInherited: true,
                 copy: function () { openCopyMenu($segBtn, widget); },
-                copyWith: function (value) { addCopy(widget, value); }
+                copyWith: function (value, created) { addCopy(widget, { segment: value }, created); }
             });
         });
 
@@ -2074,7 +2247,7 @@
                 FeinwerkDashboardSegment.saveWidgetPeriod(id, key).then(function (saved) {
                     if (saved) { refreshBar(widget.element); reloadWidgetEl(widget.element); }
                 });
-            }, instanceId);
+            }, widget);
         });
 
         // The two filters come first, Matomo's window controls (refresh, minimise, maximise, close) after them, so close
@@ -2154,6 +2327,9 @@
     FeinwerkDashboardSegment.defaultChanged = function (value) {
         if (value === '' && pickedOnDashboard) { keepSegmentAtTop(); }
         this.syncGlobalSegmentForDashboard();
+        // Matomo's segment selector knows the segments of the last page load only and would call one created since then
+        // "Custom segment" at the top; after a save in Matomo's own editor the page loads again too
+        if (createdHere[value]) { window.location.reload(); }
     };
 
     var renderDefaultControl = null; // writes the current default into the button shown last
@@ -2174,7 +2350,7 @@
         var $value = window.$('<a href="javascript:;" role="button" tabindex="4" class="title dashboardSegmentDefaultValue"></a>')
             .attr('aria-haspopup', 'listbox')
             .attr('aria-expanded', 'false');
-        var $icon = window.$('<span class="icon icon-segment icon-fixed dashboardSegmentDefaultIcon" aria-hidden="true"></span>');
+        var $icon = window.$('<span class="icon icon-fixed dashboardSegmentDefaultIcon" aria-hidden="true">' + PIN + '</span>');
         $value.append($icon);
         // label and name in one text part, so they sit a normal space apart (the bar spaces only the icon)
         var $name = window.$('<span class="dashboardSegmentDefaultName"></span>');
@@ -2246,7 +2422,7 @@
             // a default segment deleted in Matomo: the symbol says so where the name is cut short or hidden
             var gone = !!(self.settings.defaultAction && self.settings.defaultAction.action === 'set'
                 && self.isDeletedSegment(self.settings.defaultAction.segment));
-            $icon.toggleClass('icon-segment', !gone).toggleClass('icon-warning', gone);
+            $icon.toggleClass('icon-warning', gone);
             $ctrl.toggleClass('dashboardSegmentDefault--atTop', defaultIsAtTop());
             scheduleFit();
         }
@@ -2258,10 +2434,11 @@
         $value.on('click', function (e) {
             e.preventDefault();
             e.stopPropagation();
-            openSegmentMenu($value, self.currentDefaultValue(), function (value) {
+            openSegmentMenu($value, self.currentDefaultValue(), function (value, created) {
                 self.saveDefault(value).then(function (saved) {
                     if (!saved) { return; }
                     render();
+                    if (created) { keepNotice(createdNote(created, 'FeinwerkDashboardSegment_NewSegmentIsDefault', value), created.later ? 'info' : 'success'); }
                     self.defaultChanged(value);
                 });
             }, 'FeinwerkDashboardSegment_NoDashboardDefault', _pk_translate('FeinwerkDashboardSegment_DashboardDefaultSegment'), {
@@ -2305,6 +2482,7 @@
                 FeinwerkDashboardSegment.injectDefaultControl();
                 if (renderDefaultControl) { renderDefaultControl(); } // one shown before these settings came
                 window.$('[widgetId]').each(function () { refreshBar(window.$(this)); });
+                showKeptNotice();
             });
             // Drive Matomo's global segment from the dashboard default so reactive widgets honour it.
             // If that navigates, it reloads every widget itself; only fall back to our per-widget reload

@@ -1,5 +1,23 @@
 # Changelog
 
+## 6.5.0
+
+- Ready-made segments for a website that has none yet: the menus offer mobile visitors, returning visitors, visitors from
+  search engines and visitors from AI assistants. One click creates the segment in Matomo, as your own, and uses it for the
+  widget, the copy or the dashboard. They show to users who may create segments, until the website has other segments.
+  Where Matomo computes reports by cron job only, a notice says that the figures follow with the next archiving run.
+- New time ranges for a widget: the last 90 days, last week, last month and last year. "Last month" beside "This month" takes
+  two clicks: the copy symbol next to a time range in the menu adds a copy of the widget with it, and "Add a copy with
+  another time range" does the same by keyboard and on touch screens.
+- The time ranges in the menu stand in the order of Matomo's own date picker, with a thin line between the groups.
+- On touch screens the copy symbols are gone from the menus: a finger met them by mistake. "Add a copy with another segment"
+  below the list does the same. The search field no longer opens the keyboard over the list.
+- The "Default segment" button has a symbol of its own, a pin, so it no longer looks like Matomo's segment selector beside it.
+- The menu of the default segment says how a report table gets a segment of its own. "Add a copy with another segment" shows
+  only where there is a segment to choose.
+- Notices put the name of a segment in quotation marks, and longer names fit into the bar under the widget title.
+- API: `setWidgetPeriod` takes `lastWeek` (week), `lastMonth` (month) and `lastYear` (year) as `date`.
+
 ## 6.4.0
 
 - When the conditions of a saved segment are changed in Matomo's segment editor, the widgets and default segments that use

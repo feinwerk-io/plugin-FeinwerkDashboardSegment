@@ -6,9 +6,13 @@ __Which segments can I use?__
 
 Every saved Matomo segment you are allowed to see for the website. Open the segment menu in the widget header; a search field filters long lists. To create a new segment, choose "New segment" in the menu: it opens Matomo's segment editor, and the saved segment is then available in the menu.
 
+__There are no segments on my website yet. How do I start?__
+
+The menus then offer ready-made ones: mobile visitors, returning visitors, visitors from search engines and, where your Matomo version tells them apart, visitors from AI assistants. One click creates the segment in Matomo, for this website and as your own, and the widget shows it at once. If your Matomo computes reports by cron job only, the numbers appear after its next run. The offer shows to users who may create segments and disappears once the website has a segment of another kind.
+
 __Which time ranges can a widget have?__
 
-Today, yesterday, the last 7 days, the last 30 days, this week, this month and this year. The widget keeps its time range when you change the date of the dashboard. "×" in the bar under the widget title brings it back to the dashboard's date. A time range set through the API, for example a whole month, shows in the bar with its dates.
+Today, yesterday, the last 7, 30 or 90 days, this week, last week, this month, last month, this year and last year. The widget keeps its time range when you change the date of the dashboard. "×" in the bar under the widget title brings it back to the dashboard's date. A time range set through the API, for example a certain month, shows in the bar with its dates.
 
 __Which widgets support a segment or time range of their own?__
 
@@ -26,9 +30,9 @@ __What happens when a saved segment is changed or deleted in Matomo?__
 
 Widgets and default segments that use it take over a change of its conditions. If you can also choose another saved segment with the same conditions, your widgets and defaults keep them. A widget whose segment was deleted keeps the conditions it had and shows "(deleted)" after the name; choose another segment in its menu.
 
-__Can the same widget appear twice with different segments?__
+__Can the same widget appear twice with different segments or time ranges?__
 
-Yes. In the segment menu of a widget, the copy symbol next to a segment adds a copy of the widget with that segment right below it, for example to compare all visits with mobile visitors.
+Yes. In the segment menu of a widget, the copy symbol next to a segment adds a copy of the widget with that segment right below it, for example to compare all visits with mobile visitors. The time range menu has the same symbol, for example to see last month below this month. On a phone or tablet, use "Add a copy with another segment" or "Add a copy with another time range" below the list.
 
 __Are my choices the same on every website?__
 

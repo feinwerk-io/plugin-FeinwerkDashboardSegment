@@ -30,6 +30,9 @@ class API extends \Piwik\Plugin\API
     /** the periods a widget can be given; the date must suit the period (see assertPeriodAndDate) */
     private const PERIODS = array('day', 'week', 'month', 'year', 'range');
 
+    /** The date that stands for the completed period before the current one. */
+    private const COMPLETED = array('week' => 'lastWeek', 'month' => 'lastMonth', 'year' => 'lastYear');
+
     /** @var WidgetSettings */
     private $dao;
 
@@ -75,8 +78,8 @@ class API extends \Piwik\Plugin\API
     /**
      * Gives one dashboard widget a time range of its own, or lets it follow the dashboard's date and period again.
      *
-     * Use it to show a single report for a fixed time range (for example the last 30 days) while the rest of the dashboard
-     * follows the date chosen at the top. Relative dates count from today in the website's time zone.
+     * Use it to show a single report for a fixed time range (for example the last 30 days or last month) while the rest of
+     * the dashboard follows the date chosen at the top. Relative dates count from today in the website's time zone.
      *
      * @param int $idDashboard the dashboard number of the calling user (iddashboard of Dashboard.getDashboards)
      * @param int $idSite the website (idsite, greater than 0)
@@ -84,7 +87,8 @@ class API extends \Piwik\Plugin\API
      *        empty, not only digits, at most 255 characters, not "__dashboard_default__"
      * @param string $period one of "day", "week", "month", "year" (if this Matomo offers it), "range", or empty (the
      *        default, also when left out) to remove the widget's own time range
-     * @param string $date for day, week, month and year: "today", "yesterday" or YYYY-MM-DD; for range: "lastN",
+     * @param string $date for day, week, month and year: "today", "yesterday" or YYYY-MM-DD, and for the completed calendar
+     *        week, month or year before the current one "lastWeek" (week), "lastMonth" (month), "lastYear" (year); for range: "lastN",
      *        "previousN" (N days, for example "last30") or "YYYY-MM-DD,YYYY-MM-DD" (start not after end); a date Matomo
      *        can show (not before 1991-08-06); default empty, ignored when period is empty
      * @return void nothing; read the stored state with getWidgetSettings
@@ -235,10 +239,10 @@ class API extends \Piwik\Plugin\API
         $single = '\\d{4}-\\d{2}-\\d{2}';
         $pattern = $period === 'range'
             ? '/^(?:(?:last|previous)[1-9]\\d{0,3}|' . $single . ',' . $single . ')$/'
-            : '/^(?:today|yesterday|' . $single . ')$/';
+            : '/^(?:today|yesterday|' . (isset(self::COMPLETED[$period]) ? self::COMPLETED[$period] . '|' : '') . $single . ')$/';
         $allowed = $period === 'range'
             ? 'use lastN, previousN (N days, for example last30) or YYYY-MM-DD,YYYY-MM-DD'
-            : 'use today, yesterday or YYYY-MM-DD';
+            : 'use today, yesterday' . (isset(self::COMPLETED[$period]) ? ', ' . self::COMPLETED[$period] : '') . ' or YYYY-MM-DD';
         if (!preg_match($pattern, $date)) {
             throw new InvalidRequestException('Invalid date for period ' . $period . ': ' . $allowed);
         }

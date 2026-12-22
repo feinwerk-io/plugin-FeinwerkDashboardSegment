@@ -76,6 +76,7 @@ class FeinwerkDashboardSegment extends Plugin
         $keys[] = 'FeinwerkDashboardSegment_DashboardSegmentButton';
         $keys[] = 'FeinwerkDashboardSegment_NoDashboardDefaultShort';
         $keys[] = 'FeinwerkDashboardSegment_DashboardSegmentTooltip';
+        $keys[] = 'FeinwerkDashboardSegment_TableSegmentHint';
         $keys[] = 'FeinwerkDashboardSegment_CustomSegment';
         $keys[] = 'FeinwerkDashboardSegment_RemoveSegment';
         $keys[] = 'FeinwerkDashboardSegment_PickPeriod';
@@ -84,6 +85,9 @@ class FeinwerkDashboardSegment extends Plugin
         $keys[] = 'FeinwerkDashboardSegment_NoMatchingSegment';
         $keys[] = 'FeinwerkDashboardSegment_NoSavedSegments';
         $keys[] = 'FeinwerkDashboardSegment_SegmentsNotLoaded';
+        $keys[] = 'FeinwerkDashboardSegment_ReadyMadeSegments';
+        $keys[] = 'FeinwerkDashboardSegment_ReadyMadeSegmentsNote';
+        $keys[] = 'FeinwerkDashboardSegment_NewSegmentLater';
         $keys[] = 'FeinwerkDashboardSegment_DeletedSegment';
         $keys[] = 'FeinwerkDashboardSegment_DashboardSegmentButtonShort';
         $keys[] = 'FeinwerkDashboardSegment_AddCopyWithSegment';
@@ -91,6 +95,15 @@ class FeinwerkDashboardSegment extends Plugin
         $keys[] = 'FeinwerkDashboardSegment_SegmentAtTop';
         $keys[] = 'FeinwerkDashboardSegment_BackToSegment';
         $keys[] = 'FeinwerkDashboardSegment_CopyAddedFollowing';
+        $keys[] = 'FeinwerkDashboardSegment_PeriodLast90';
+        $keys[] = 'FeinwerkDashboardSegment_PeriodLastWeek';
+        $keys[] = 'FeinwerkDashboardSegment_PeriodLastMonth';
+        $keys[] = 'FeinwerkDashboardSegment_PeriodLastYear';
+        $keys[] = 'FeinwerkDashboardSegment_AddCopyWithPeriod';
+        $keys[] = 'FeinwerkDashboardSegment_CopyWithThisPeriod';
+        $keys[] = 'FeinwerkDashboardSegment_PeriodForCopy';
+        $keys[] = 'FeinwerkDashboardSegment_CopyAddedPeriod';
+        $keys[] = 'FeinwerkDashboardSegment_CopyAddedFollowingPeriod';
         $keys[] = 'SegmentEditor_DefaultAllVisits';
         $keys[] = 'FeinwerkDashboardSegment_SegmentForCopy';
         $keys[] = 'FeinwerkDashboardSegment_NewSegmentForWidget';
