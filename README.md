@@ -77,6 +77,10 @@ plugin, so Matomo updates keep working:
   reloading the page, so every widget follows it, including graphs and the Live! widget. When you
   leave the dashboard, the segment you had before comes back. A segment you picked at the top on the dashboard goes
   along instead; the menu of the button also takes you back to the default.
+- What you open from a row of such a report table (row evolution, transitions, page performance, segmented visitor log)
+  shows the segment and time range of its widget. Page overlay is a page of its own for the current month. The
+  transitions window leaves out the share of all page views where its widget has other settings than the page, and its
+  export is Matomo's own: it uses the date of the page and no segment.
 - Your choices are stored per user, dashboard and website in the plugin's own database table
   `dashboard_widget_settings`.
 - The picker lists the saved segments of Matomo's segment editor, grouped as Matomo's own segment selector shows

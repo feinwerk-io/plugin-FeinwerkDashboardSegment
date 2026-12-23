@@ -1,6 +1,6 @@
 {
     "name": "FeinwerkDashboardSegment",
-    "version": "6.5.0",
+    "version": "6.5.1",
     "description": "Give every report table on your dashboard its own segment and time range. One default segment filters the whole dashboard, graphs and real-time widgets included.",
     "keywords": [
         "dashboard",
