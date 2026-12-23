@@ -1,5 +1,16 @@
 # Changelog
 
+## 5.8.1
+
+- Row evolution, transitions and page performance, opened from a report table with a segment or a time range of its own,
+  now show the numbers of that table. They used the segment and the date at the top of the page before. This also holds
+  for a table set to "No segment (all data)", for the rows of compared segments and after the page is loaded again with the
+  window open.
+- A widget with a segment of its own whose value contains a plus sign, for example the page title "A+B", now shows the
+  numbers of that segment. The plus sign was read as a space before. Where Matomo computes reports when they are opened, it
+  may have kept those numbers: `./console core:invalidate-report-data --dates=FIRST,LAST --segment="NAME OF THE SEGMENT"`
+  has it compute them again.
+
 ## 5.8.0
 
 - Ready-made segments for a website that has none yet: the menus offer mobile visitors, returning visitors, visitors from

@@ -212,6 +212,17 @@
         }
     }
 
+    // A segment as Matomo's ajaxHelper expects it: it puts the segment into the address as it is, so a saved definition has
+    // to be encoded first, as in the address of the page. Otherwise a "+" in a value reaches the reports as a space.
+    function forRequest(segment) { return isEncoded(segment) ? segment : encodeURIComponent(segment); }
+
+    function isEncoded(segment) { return !/[=<>@^$]/.test(segment); } // none of the operators
+
+    // The other way round: the definition a segment from a request or a table stands for.
+    function plainSegment(segment) {
+        try { return isEncoded(segment) ? decodeURIComponent(segment) : segment; } catch (e) { return segment; }
+    }
+
     // A widget's own segment setting on an outgoing params object. The dashboard default reaches the widgets through the
     // segment at the top (syncGlobalSegmentForDashboard), like graphs and Live!, so a segment the user picks at the top
     // during the visit wins for every widget (README); only a widget's own setting changes its request.
@@ -225,7 +236,7 @@
             // the marker too, while they leave the empty segment out.
             params.segment = '';
             params[NO_SEGMENT_PARAM] = '1';
-        } else if (action.action === 'set') { params.segment = action.segment; }
+        } else if (action.action === 'set') { params.segment = forRequest(action.segment); }
         // 'inherit' (or absent) => leave params.segment untouched.
     }
 
@@ -246,12 +257,203 @@
                     && typeof this.removeDefaultParameter === 'function') {
                     this.removeDefaultParameter('segment');
                 }
+                if (windowSettings) { applyWindowSettings(this, params); }
             } catch (e) {
                 if (window.console) { window.console.error('FeinwerkDashboardSegment no-segment request failed', e); }
             }
             return original.apply(this, arguments);
         };
         noSegmentDefaultFor = proto;
+    }
+
+    // ---- the windows behind a table row ------------------------------------------------------
+    // Matomo opens row evolution, transitions and page performance with the segment and the date of the page. In a widget
+    // with settings of its own they would show other numbers than its table, so a click on a row hands the settings over
+    // where Matomo keeps those of the window: in the address (Matomo's own way for the rows of a comparison), so they also
+    // hold after a reload of the page. Segmented visitor log takes them from the table itself; page overlay is a page of its
+    // own that always shows the current month.
+    var rowActionsOf = null;   // Matomo's list of row actions the extension is installed for
+    var clickedAction = null;  // the row action whose click runs right now
+    var clickedRow = null;     // the row it was on
+    var windowSettings = null; // the settings for the request that runs right now (page performance)
+    var WINDOW_MARK = ':fwds:';
+
+    // { segment ('' = none), period, date } of the widget a table is in, only what the widget sets itself; null without
+    // settings of its own
+    function ownSettingsOf(table) {
+        if (currentDashboardId() === null || !table || !table.$element) { return null; }
+        var $widget = table.$element.closest('[widgetId]');
+        var widget = $widget.length ? widgetObjectOf($widget[0]) : null;
+        var entry = widget && FeinwerkDashboardSegment.entryFor(instanceIdOf(widget));
+        var own = {};
+        if (entry && entry.segment && entry.segment.action === 'set') { own.segment = entry.segment.segment; }
+        if (entry && entry.segment && entry.segment.action === 'remove') { own.segment = ''; }
+        if (entry && entry.period && entry.period.period) {
+            own.period = entry.period.period;
+            own.date = requestDate(entry.period.period, entry.period.date);
+        }
+        return Object.keys(own).length ? own : null;
+    }
+
+    // The settings for a window of one row: a row of a comparison shows its own segment, which Matomo does not name for
+    // the row "All visits"
+    function settingsOfRow(own, table, row) {
+        var compared = (table.param && table.param.compareSegments) || [];
+        if (!compared.length || !row || !window.$(row).hasClass('comparisonRow')) { return own; }
+        return window.$.extend({}, own, { segment: plainSegment((window.$(row).data('param-override') || {}).segment || '') });
+    }
+
+    function applyWindowSettings(request, params) {
+        ['segment', 'period', 'date'].forEach(function (name) {
+            if (typeof windowSettings[name] === 'string') { params[name] = windowSettings[name]; }
+        });
+        if (windowSettings.segment) { params.segment = forRequest(windowSettings.segment); }
+        if (windowSettings.segment === '') { // see applyAction()
+            params[NO_SEGMENT_PARAM] = '1';
+            if (typeof request.removeDefaultParameter === 'function') { request.removeDefaultParameter('segment'); }
+        }
+    }
+
+    // How each window takes its settings: `open` gets the arguments of openPopover(), the settings of the clicked row, the
+    // action and the settings of the widget, and gives the arguments to go on with; `show` wraps the opening of a window
+    // from the address.
+    var ROW_WINDOWS = {
+        // (method, parameters, label): what the row names itself stays
+        RowEvolution: {
+            open: function (args, own, action, ofWidget) {
+                var row = args[1] || {};
+                // several rows of a comparison: Matomo finds them by their place in the whole comparison, the one of this
+                // table (it looks at the one at the top of the page)
+                var several = row.labelSeries !== undefined;
+                var params = window.$.extend({}, several ? ofWidget : own, row);
+                if (params.segment) { params.segment = forRequest(params.segment); }
+                var compared = action.dataTable && action.dataTable.param && action.dataTable.param.compareSegments;
+                if (several && compared) { params.compareSegments = compared; }
+                // the periods compared at the top are not those of a widget with its own time range
+                if (own.period) { delete params.comparePeriods; delete params.compareDates; }
+                if (params.segment === '') { params[NO_SEGMENT_PARAM] = '1'; }
+                return [args[0], params].concat(args.slice(2));
+            }
+        },
+        // ("name:value:...:type:page"); on Matomo 5 a click on another page in the window opens it with the page alone
+        Transitions: {
+            open: function (args, own) {
+                return [Object.keys(own).map(function (name) { return name + ':' + encodeURIComponent(own[name]) + ':'; }).join('') + args[0]];
+            },
+            follow: function (args, action) {
+                return action.fwdsSettings && !TRANSITION_SETTINGS.test(args[0]) ? [action.fwdsSettings + args[0]] : args;
+            },
+            show: function (args, action, go) {
+                action.fwdsSettings = (TRANSITION_SETTINGS.exec(args[0]) || [''])[0];
+                return go(args);
+            }
+        },
+        // (method, label[, flat]), joined by Matomo, which reads no further part
+        PagePerformance: {
+            open: function (args, own) {
+                if (!Object.keys(own).length) { return args; }
+                return args.slice(0, -1).concat([args[args.length - 1] + WINDOW_MARK + encodeURIComponent(JSON.stringify(own))]);
+            },
+            show: function (args, action, go) {
+                var parts = String(args[0]).split(WINDOW_MARK);
+                if (parts.length < 2) { return go(args); }
+                try { windowSettings = JSON.parse(decodeURIComponent(parts[1])); } catch (e) { windowSettings = null; } // a cut-off link
+                try { return go([parts[0]]); } finally { windowSettings = null; }
+            }
+        }
+    };
+    var TRANSITION_SETTINGS = /^(?:(?:segment|period|date|idSite):[^:]*:)+/;
+
+    function extendRowAction(proto, how) {
+        var trigger = proto.trigger;
+        var openPopover = proto.openPopover;
+        var doOpenPopover = proto.doOpenPopover;
+        proto.trigger = function () {
+            var before = clickedAction;
+            // a table inside a table hands the click on to the row above it: the row clicked is the first one
+            if (!before) { clickedRow = arguments[3] || arguments[0]; }
+            clickedAction = this;
+            try { return trigger.apply(this, arguments); } finally { clickedAction = before; if (!before) { clickedRow = null; } }
+        };
+        proto.openPopover = function () {
+            var args = Array.prototype.slice.call(arguments);
+            try {
+                var own = clickedAction === this ? ownSettingsOf(this.dataTable) : null;
+                if (own) { args = how.open(args, settingsOfRow(own, this.dataTable, clickedRow), this, own); } else if (how.follow && clickedAction !== this) { args = how.follow(args, this); }
+            } catch (e) {
+                args = arguments; // the window opens as Matomo does it
+                if (window.console) { window.console.error('FeinwerkDashboardSegment row action', e); }
+            }
+            return openPopover.apply(this, args);
+        };
+        if (!how.show) { return; }
+        proto.doOpenPopover = function () {
+            var self = this;
+            return how.show(Array.prototype.slice.call(arguments), this, function (args) { return doOpenPopover.apply(self, args); });
+        };
+    }
+
+    function installRowActions() {
+        var registry = window.DataTable_RowActions_Registry;
+        if (!registry || typeof registry.getActionByName !== 'function' || rowActionsOf === registry) { return; }
+        rowActionsOf = registry;
+        Object.keys(ROW_WINDOWS).forEach(function (name) {
+            try {
+                var action = registry.getActionByName(name);
+                var instance = action && action.createInstance(null);
+                if (instance) { extendRowAction(Object.getPrototypeOf(instance), ROW_WINDOWS[name]); }
+            } catch (e) {
+                if (window.console) { window.console.error('FeinwerkDashboardSegment row action ' + name, e); }
+            }
+        });
+        // later Matomo versions read only listed parameters from the address
+        var allowed = window.DataTable_RowActions_RowEvolution && window.DataTable_RowActions_RowEvolution.allowedExtraParamKeys;
+        if (allowed && typeof allowed.push === 'function' && allowed.indexOf(NO_SEGMENT_PARAM) === -1) { allowed.push(NO_SEGMENT_PARAM); }
+        try { extendTransitions(); } catch (e) {
+            if (window.console) { window.console.error('FeinwerkDashboardSegment transitions', e); }
+        }
+    }
+
+    function extendTransitions() {
+        // Matomo puts the segment of the window into the address of the request as it is and fills an empty one with the
+        // page's: the marker keeps it empty
+        var model = window.Piwik_Transitions_Model && window.Piwik_Transitions_Model.prototype;
+        if (model && typeof model.loadData === 'function') {
+            var loadData = model.loadData;
+            model.loadData = function (actionType, actionName, settings) {
+                var args = Array.prototype.slice.call(arguments);
+                this.fwdsOwnSettings = currentDashboardId() !== null && !!settings
+                    && ['segment', 'period', 'date'].some(function (name) { return typeof settings[name] === 'string'; });
+                if (settings && typeof settings.segment === 'string') {
+                    args[2] = window.$.extend({}, settings, { segment: forRequest(settings.segment) });
+                    if (settings.segment === '') { args[2][NO_SEGMENT_PARAM] = '1'; }
+                }
+                return loadData.apply(this, args);
+            };
+            // The share of all page views: Matomo reads their number once, for the segment and the date of the page. A
+            // window with other settings shows no share, as Matomo does without that number.
+            var total = model.getTotalNbPageviews;
+            if (typeof total === 'function') {
+                model.getTotalNbPageviews = function () { return this.fwdsOwnSettings ? false : total.apply(this, arguments); };
+            }
+            var whenTotal = model.whenTotalNbPageviewsLoaded;
+            if (typeof whenTotal === 'function') {
+                model.whenTotalNbPageviewsLoaded = function (callback) {
+                    if (this.fwdsOwnSettings) { callback(false); return undefined; }
+                    return whenTotal.apply(this, arguments);
+                };
+            }
+        }
+        // A page below a custom dimension: Matomo opens it with the condition of its row alone, the time range is added
+        var transitions = window.DataTable_RowActions_Transitions;
+        if (!transitions || typeof transitions.launchForUrl !== 'function') { return; }
+        var launch = transitions.launchForUrl;
+        transitions.launchForUrl = function (url, segment) {
+            var own = clickedAction ? ownSettingsOf(clickedAction.dataTable) : null;
+            if (!own || !own.period) { return launch.apply(this, arguments); }
+            var range = ':period:' + encodeURIComponent(own.period) + ':date:' + encodeURIComponent(own.date);
+            return segment ? launch.call(this, url, segment + range) : launch.call(this, url + range);
+        };
     }
 
     // ---- settings access --------------------------------------------------------------------
@@ -465,6 +667,7 @@
 
     FeinwerkDashboardSegment.installWrapper = function () {
         installNoSegmentDefault();
+        installRowActions();
         if (this.wrapped || !window.widgetsHelper || typeof window.widgetsHelper.loadWidgetAjax !== 'function') {
             return;
         }
