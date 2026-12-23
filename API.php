@@ -15,8 +15,8 @@ use Piwik\Period\Factory as PeriodFactory;
 use Piwik\Plugins\FeinwerkDashboardSegment\Exception\InvalidRequestException;
 
 /**
- * FeinwerkDashboardSegment API: a segment and a time range of its own for single dashboard widgets, and one default
- * segment per dashboard, stored per Matomo user, dashboard and website. Every method works on the calling user's own
+ * FeinwerkDashboardSegment API: a segment, a comparison and a time range of its own for single dashboard widgets, and one
+ * default segment per dashboard, stored per Matomo user, dashboard and website. Every method works on the calling user's own
  * dashboards only (view access to the website is required).
  *
  * Widgets are addressed by the plugin's instance id (`widgetUniqueId`): the value `dsSegId` that the plugin stores in
@@ -73,6 +73,41 @@ class API extends \Piwik\Plugin\API
             return;
         }
         $this->dao->setSegment($login, $idDashboard, $idSite, $widgetUniqueId, $segment);
+    }
+
+    /**
+     * Compares one dashboard widget with a second segment, row by row in the same table, or ends the comparison.
+     *
+     * Use it to see two groups of visitors in one report table (for example mobile visitors next to all visits): below
+     * each row, Matomo lists the figures of the widget's own segment (or the dashboard's) and of the second segment. Only
+     * report tables and bar charts honour it. The comparison of the widget replaces the segments compared at the top
+     * of the page; time ranges compared there stay, unless the widget has a time range of its own.
+     *
+     * @param int $idDashboard the dashboard number of the calling user (iddashboard of Dashboard.getDashboards)
+     * @param int $idSite the website (idsite, greater than 0)
+     * @param string $widgetUniqueId the widget's instance id (`dsSegId` in its parameters in the dashboard layout); not
+     *        empty, not only digits, at most 255 characters, not "__dashboard_default__"
+     * @param string $segment the segment to compare with: a Matomo segment definition (for example
+     *        "deviceType==smartphone", also URL-encoded as in a Matomo URL), "__none__" for all visits, or empty (the
+     *        default, also when left out) to end the comparison. The same segment as the widget's own shows no comparison
+     * @return void nothing; read the stored state with getWidgetSettings
+     * @throws \Exception HTTP 400 when idDashboard or idSite is not positive or widgetUniqueId is empty, only digits, too
+     *         long or reserved, 409 when the setting belongs to another user, Matomo's access error when the caller is not
+     *         signed in or has no view access to idSite, and an error that names ./console core:update while the plugin's
+     *         database update has not run
+     */
+    public function setWidgetComparison(int $idDashboard, int $idSite, string $widgetUniqueId, string $segment = ''): void
+    {
+        $login = $this->checkAndGetLogin($idSite);
+        self::requireDashboardId($idDashboard);
+        $widgetUniqueId = $this->requireWidgetId($widgetUniqueId);
+        $segment = self::normalizeSegment($segment);
+
+        if ($segment === '') {
+            $this->dao->clearCompareSegment($login, $idDashboard, $idSite, $widgetUniqueId);
+            return;
+        }
+        $this->dao->setCompareSegment($login, $idDashboard, $idSite, $widgetUniqueId, $segment);
     }
 
     /**
@@ -149,11 +184,12 @@ class API extends \Piwik\Plugin\API
      *
      * @param int $idDashboard the dashboard number of the calling user (iddashboard of Dashboard.getDashboards)
      * @param int $idSite the website (idsite, greater than 0)
-     * @return array{default: ?string, widgets: array<string,array{segment:?string,period:?string,date:?string}>}
+     * @return array{default: ?string, widgets: array<string,array{segment:?string,period:?string,date:?string,compareSegment:?string}>}
      *         `default`: the dashboard's default segment (a definition, "__none__" for all data) or null when none is set;
      *         `widgets`: keyed by widget instance id, each with `segment` (a definition, "__none__" for all data, or null
      *         when it follows the default), `period` and `date` (as accepted by setWidgetPeriod, or null when it follows
-     *         the dashboard); an empty list in JSON when no widget has settings of its own
+     *         the dashboard) and `compareSegment` (the segment it is compared with, "__none__" for all visits, or null
+     *         when it has no comparison); an empty list in JSON when no widget has settings of its own
      * @throws \Exception HTTP 400 when idDashboard or idSite is not positive, and Matomo's access error when the caller
      *         is not signed in or has no view access to idSite
      */
@@ -171,6 +207,60 @@ class API extends \Piwik\Plugin\API
         }
 
         return array('default' => $default, 'widgets' => $all);
+    }
+
+    /**
+     * Lists the other websites the dashboard has settings for (a default segment, or widgets with a segment, a comparison
+     * or a time range of their own).
+     *
+     * Use it to find a value for `fromIdSite` of copySettingsFromWebsite: a dashboard shows the same widgets for every
+     * website, but its settings are stored per website.
+     *
+     * @param int $idDashboard the dashboard number of the calling user (iddashboard of Dashboard.getDashboards)
+     * @param int $idSite the website the settings are wanted for (idsite, greater than 0); it is not in the list itself
+     * @return array<int,array{idsite:int,name:string}> the websites the caller may view, by name; empty when there is none
+     *         (through Matomo's HTTP API at most 100, as every list; filter_limit=-1 gives all)
+     * @throws \Exception HTTP 400 when idDashboard or idSite is not positive, and Matomo's access error when the caller
+     *         is not signed in or has no view access to idSite
+     */
+    public function getWebsitesWithSettings(int $idDashboard, int $idSite): array
+    {
+        $login = $this->checkAndGetLogin($idSite);
+        self::requireDashboardId($idDashboard);
+
+        return (new SettingsFromWebsite($this->dao))->websites($login, $idDashboard, $idSite);
+    }
+
+    /**
+     * Copies the settings of one dashboard from one website to another that has none yet: the default segment and the
+     * segments, comparisons and time ranges of its widgets.
+     *
+     * Use it to give a dashboard the same view for a second website. Segments that are not saved for the target website
+     * are left out and named in the answer; a comparison stays behind together with the widget's own segment, the time
+     * range of the widget is copied all the same. Settings that are there already are never replaced.
+     *
+     * @param int $idDashboard the dashboard number of the calling user (iddashboard of Dashboard.getDashboards)
+     * @param int $idSite the website that gets the settings (idsite, greater than 0); the dashboard must not have any
+     *        for it (see getWidgetSettings; remove them with an empty segment or period first)
+     * @param int $fromIdSite the website to copy from (idsite, greater than 0, not idSite), one of getWebsitesWithSettings
+     * @return array{widgets:int,default:bool,leftOut:array<int,array{segment:string,name:string}>} `widgets`: how many
+     *         widgets got settings; `default`: whether the dashboard got a default segment; `leftOut`: the segments the
+     *         target website does not have, each with its definition and its name (the definition again when it is not
+     *         saved), empty when everything was copied
+     * @throws \Exception HTTP 400 when idDashboard, idSite or fromIdSite is not positive, both websites are the same, the
+     *         dashboard has no settings for fromIdSite or has some for idSite already, 409 when a setting belongs to
+     *         another user, and Matomo's access error when the caller is not signed in or has no view access to both
+     */
+    public function copySettingsFromWebsite(int $idDashboard, int $idSite, int $fromIdSite): array
+    {
+        $login = $this->checkAndGetLogin($idSite);
+        if ($fromIdSite <= 0) {
+            throw new InvalidRequestException('Invalid fromIdSite: use one of getWebsitesWithSettings');
+        }
+        Piwik::checkUserHasViewAccess($fromIdSite);
+        self::requireDashboardId($idDashboard);
+
+        return (new SettingsFromWebsite($this->dao))->copy($login, $idDashboard, $idSite, $fromIdSite);
     }
 
     /**
