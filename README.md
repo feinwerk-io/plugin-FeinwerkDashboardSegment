@@ -27,10 +27,15 @@ report table its own, so a single dashboard can compare audiences and periods si
   last week, month or year, independent of the date chosen for the dashboard.
 - **The same report twice:** the copy symbol next to a segment or a time range in the menu adds a copy of the widget with
   it right below, for example mobile visitors next to all visits or last month next to this month.
+- **Two audiences in one table:** "Compare with a segment" in the segment menu puts a second segment into the same report
+  table, row by row, for example mobile visitors against all visits. Only this widget compares, the rest of the dashboard
+  stays as it is.
 - **One default for the whole dashboard:** a segment chosen with the "Default segment" button in the bar at the top,
   next to the date, filters the entire dashboard. Single widgets can keep a segment of their own or show all data.
 - **Always visible:** a small bar under the widget title shows the active segment and time range; "×" removes them.
 - **Remembered:** choices are stored per user, dashboard and website and come back every time the dashboard opens.
+- **From website to website:** where a dashboard has no settings for a website yet, the menu of the "Default segment"
+  button copies them from another website with one click and names the segments that do not exist there.
 
 **Which widgets support it:** report tables (for example Channel Types, Pages or Countries) get their own segment and
 time range. Graphs, sparklines, overview and real-time widgets, the Visitor Map and widgets of other plugins that load
@@ -57,11 +62,15 @@ Documentation: [plugins.feinwerk.io](https://plugins.feinwerk.io/en/plugins/Fein
   which wins even over the default segment.
 - **Per instance**: the *same* widget can appear twice on a dashboard with *different* segments
   or time ranges (useful for side‑by‑side comparison).
+- **Compare with a segment**: a report table shows two segments row by row, for this widget only; a chip under its title
+  names the second segment, its **×** ends the comparison.
 - **Per site**: segments are chosen and applied separately for each site; only the current site's
   saved segments are offered and applied.
 - **Per‑widget time range**: optionally give a widget its own period/date (e.g. *Last 30 days* or
   *Last month*) independent of the dashboard's range.
-- A small **bar under the widget header** shows the active segment and time range, each with a **×**
+- **Copy from another website**: a dashboard without settings for a website takes over the default segment, the segments,
+  comparisons and time ranges it has for another one.
+- A small **bar under the widget header** shows the active segment, comparison and time range, each with a **×**
   to remove it (back to the segment / the time range of the dashboard).
 
 Precedence: `per‑widget setting (report tables)  >  segment picked at the top or given by the link  >  default segment of the dashboard  >  the segment you had before`.
@@ -81,12 +90,21 @@ plugin, so Matomo updates keep working:
   shows the segment and time range of its widget. Page overlay is a page of its own for the current month. The
   transitions window leaves out the share of all page views where its widget has other settings than the page, and its
   export is Matomo's own: it uses the date of the page and no segment.
+- A comparison uses Matomo's own comparison of segments, for the request of this one widget. A comparison made at the top
+  of the page still applies to all other widgets. In this widget its own segment to compare with takes the place of the
+  segments compared at the top; time ranges compared there stay, unless it has a time range of its own. Where both sides are the same segment, the table shows no
+  comparison.
+- Copying settings from another website never replaces any: the entry shows only while the dashboard has none for the
+  website. Segments that are not saved for the website are left out and named, a comparison stays behind together with
+  the widget's own segment, and everything else is copied. Later changes on
+  one website do not reach the other.
 - Your choices are stored per user, dashboard and website in the plugin's own database table
   `dashboard_widget_settings`.
 - The picker lists the saved segments of Matomo's segment editor, grouped as Matomo's own segment selector shows
   them. When a saved segment's conditions change in Matomo's segment editor, the widgets and defaults that use it
   follow; a widget whose segment was deleted says so ("Mobile visits (deleted)").
-- Matomo's "Copy dashboard to user" takes the segments, time ranges and default segment of the dashboard along.
+- Matomo's "Copy dashboard to user" takes the segments, comparisons, time ranges and default segment of the dashboard
+  along.
 
 To create a **new** segment, use Matomo's normal segment editor ("New segment" in the menu opens it); it then appears
 in the per‑widget picker. On a website without saved segments the menus also offer ready-made ones, for users who may
@@ -123,10 +141,11 @@ Do not uninstall `DashboardSegment` yourself.
 
 1. Open a dashboard.
 2. Use the **segment button** in a widget's header to pick a segment, "No segment (all data)", or
-   "Use dashboard segment". The calendar button next to it gives the widget a time range of its own.
+   "Use dashboard segment". "Compare with a segment" below the list adds a second one. The calendar button next to it gives the widget a time range of its own.
 3. Use the **Default segment** button in the bar at the top, next to the date, to set a default for the whole
    dashboard.
-4. Switch sites to manage each site's selection independently.
+4. Switch sites to manage each site's selection independently. On a website where the dashboard has no settings yet, the
+   menu of the **Default segment** button copies them from another website.
 
 ## API
 
@@ -135,7 +154,7 @@ scripts and AI assistants. Every call works on the calling user's own dashboards
 A widget is addressed by its instance id, the value `dsSegId` that the plugin stores in the widget's parameters in the
 dashboard layout (`Dashboard.getDashboards`). `idDashboard` is the dashboard number from `Dashboard.getDashboards`.
 
-Read the settings of a dashboard (its default segment and each widget's own segment and time range):
+Read the settings of a dashboard (its default segment and each widget's own segment, comparison and time range):
 
     index.php?module=API&method=FeinwerkDashboardSegment.getWidgetSettings&idDashboard=1&idSite=1&format=json&token_auth=...
 
@@ -143,6 +162,10 @@ Give a widget a segment of its own (`__none__` shows it without any segment, an 
 dashboard again):
 
     index.php?module=API&method=FeinwerkDashboardSegment.setWidgetSegment&idDashboard=1&idSite=1&widgetUniqueId=imwtkmv6645rkow&segment=deviceType%3D%3Dsmartphone&format=json&token_auth=...
+
+Compare a widget with a second segment (`__none__` for all visits, an empty value ends the comparison):
+
+    index.php?module=API&method=FeinwerkDashboardSegment.setWidgetComparison&idDashboard=1&idSite=1&widgetUniqueId=imwtkmv6645rkow&segment=deviceType%3D%3Dsmartphone&format=json&token_auth=...
 
 Give a widget a time range of its own (`period` day, week, month, year or range; `date` today, yesterday or
 YYYY-MM-DD, also lastWeek for week, lastMonth for month and lastYear for year, for range lastN, previousN or two dates
@@ -153,6 +176,13 @@ separated by a comma; an empty `period` removes it):
 Set the segment a dashboard opens with (`__none__` for all data, an empty value removes it):
 
     index.php?module=API&method=FeinwerkDashboardSegment.setDashboardDefaultSegment&idDashboard=1&idSite=1&segment=deviceType%3D%3Dsmartphone&format=json&token_auth=...
+
+List the other websites the dashboard has settings for, and copy the settings of one of them to a website without any. The
+answer says how many widgets got settings, whether there is a default segment now, and which segments were left out
+because the website does not have them:
+
+    index.php?module=API&method=FeinwerkDashboardSegment.getWebsitesWithSettings&idDashboard=1&idSite=2&format=json&token_auth=...
+    index.php?module=API&method=FeinwerkDashboardSegment.copySettingsFromWebsite&idDashboard=1&idSite=2&fromIdSite=1&format=json&token_auth=...
 
 Invalid periods, dates and widget ids answer with HTTP 400 and name the parameter and the allowed forms; a setting that
 belongs to another user answers with HTTP 409. The saved segments to choose from come from Matomo's own
@@ -184,7 +214,6 @@ calls, because Matomo otherwise returns only the first 100 entries of a list.
     segment.
 - The segment you had before a dashboard with a default is remembered per browser tab. Opening such a dashboard from a
   bookmark in a new tab has nothing to come back to: the default then stays at the top after you leave.
-- Planned: bulk segment assignment.
 
 ## Installing the Feinwerk Connector
 
@@ -204,8 +233,8 @@ The same line in the section `[FeinwerkMarketplaceConnector]` hides it for all F
 
 ## Privacy
 
-- The plugin stores only what you choose in its controls: per Matomo user, dashboard and website the segment and time
-  range of a widget and the default segment of the dashboard. It stores no visitor data of its own.
+- The plugin stores only what you choose in its controls: per Matomo user, dashboard and website the segment, the
+  segment to compare with and the time range of a widget, and the default segment of the dashboard. It stores no visitor data of its own.
 - In your browser the plugin keeps the segment at the top and the one to come back to until you close the tab, and a
   note of the dashboards you opened from the menu in a new tab (it counts for two minutes). When the page loads again
   after a ready-made segment became the default, a notice waits there for that moment. It sets no cookies.

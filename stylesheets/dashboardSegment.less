@@ -136,7 +136,7 @@
 }
 
 // A segment deleted in Matomo's segment editor: a dashed outline and a warning symbol, also where the name is cut short
-.dashboardSegmentChip.is-segment.is-deleted { border-style: dashed; }
+.dashboardSegmentChip.is-deleted { border-style: dashed; }
 
 // "No segment (all data)": no filter, so no colour: an outline only
 .dashboardSegmentChip.is-segment.is-all {
@@ -150,6 +150,32 @@
     });
     .dashboardSegmentChipLabel { font-weight: normal; }
 }
+
+// The segment a widget is compared with: the segment's blue as an outline, so it reads as the second one
+.dashboardSegmentChip.is-compare {
+    color: #11406b;
+    background: transparent;
+    border-color: #4a90d9;
+    .fwdsInDarkMode({
+        color: #d6e8fb;
+        background: transparent;
+        border-color: #4a90d9;
+    });
+}
+
+// The widget shows that segment anyway, so nothing is compared right now: muted, like the chip without a filter
+.dashboardSegmentChip.is-compare.is-resting {
+    color: ~"var(--theme-color-text-lighter, #646464)";
+    border-color: ~"var(--theme-color-border, #c5c5c5)";
+    .fwdsInDarkMode({
+        color: ~"var(--theme-color-text-lighter, #b0b0b0)";
+        border-color: ~"var(--theme-color-border, #5a5a5a)";
+    });
+    .dashboardSegmentChipLabel { font-weight: normal; }
+}
+
+// A symbol drawn by the plugin, as large as one of Matomo's icon font beside it
+.fwds-symbol svg { display: inline-block; width: 1em; height: 1em; vertical-align: -0.125em; }
 
 .dashboardSegmentChip.is-period {
     color: #74500e;
@@ -257,6 +283,8 @@
         color: ~"var(--theme-color-text-lighter, #646464)";
     }
     .dsNewSegment,
+    .dsCompareWith,
+    .dsTakeOver,
     .dsAddCopy {
         flex: none;
         display: block;
@@ -264,12 +292,18 @@
         padding: 10px 12px 6px;
         border-top: 1px solid ~"var(--theme-color-border, #e0e0e0)";
     }
-    .dsNewSegment + .dsAddCopy { margin-top: 0; padding-top: 2px; border-top: 0; }
+    .dsLink + .dsCompareWith,
+    .dsLink + .dsTakeOver,
+    .dsLink + .dsAddCopy { margin-top: 0; padding-top: 2px; border-top: 0; }
     // a finger needs 40 px
     @media (hover: none) {
         .dsNewSegment,
+        .dsCompareWith,
+        .dsTakeOver,
         .dsAddCopy,
-        .dsNewSegment + .dsAddCopy { padding-top: 10px; padding-bottom: 10px; }
+        .dsLink + .dsCompareWith,
+        .dsLink + .dsTakeOver,
+        .dsLink + .dsAddCopy { padding-top: 10px; padding-bottom: 10px; }
     }
     // while another segment is at the top, the default menu starts with the way back, a row like the options
     .dsBackToDefault {
@@ -285,14 +319,17 @@
             text-decoration: none;
             background: rgba(128, 128, 128, 0.18);
         }
-        &:focus-visible { box-shadow: inset 0 0 0 2px ~"var(--theme-color-focus-ring, #0969da)"; }
+        &:focus-visible { box-shadow: inset 0 0 0 2px ~"var(--theme-color-focus-ring, #0969da)"; .fwdsInDarkMode({ box-shadow: inset 0 0 0 2px #8fc0f5; }); }
         @media (hover: none) { padding: 10px 12px; }
     }
     .dsBackToDefault,
     .dsNewSegment,
+    .dsCompareWith,
+    .dsTakeOver,
     .dsAddCopy {
         .icon-add,
         .icon-replay,
+        .fwds-symbol,
         .icon-content-copy { font-size: 12px; margin-inline-end: 4px; }
     }
     // the copy's menu says what it is for
@@ -360,7 +397,7 @@
         outline: none;
         background: rgba(128, 128, 128, 0.18); // shows on the light and on the dark menu
     }
-    &:focus-visible { box-shadow: inset 0 0 0 2px ~"var(--theme-color-focus-ring, #0969da)"; }
+    &:focus-visible { box-shadow: inset 0 0 0 2px ~"var(--theme-color-focus-ring, #0969da)"; .fwdsInDarkMode({ box-shadow: inset 0 0 0 2px #8fc0f5; }); }
     &.active { font-weight: bold; }
     &.active .dsCheck { visibility: visible; }
 }
@@ -486,16 +523,23 @@
 // Link-style anchors under the segment menu ("New segment", "Add a copy ..."): a fixed icon column, the underline only
 // under the words. In a maximised widget Matomo's dialog gives every link the text colour, so the menu is named too.
 .dashboardSegmentMenu .dsLink {
+    display: flex; // a second line of the words starts under the first, not under the icon
+    align-items: baseline;
     color: ~"var(--theme-color-link, #1d72b8)";
     cursor: pointer;
     text-decoration: none;
 
-    [class^="icon-"] {
-        display: inline-block;
+    // Matomo's own frame is hard to see on the dark menu
+    &:focus-visible { .fwdsInDarkMode({ outline-color: #8fc0f5; }); }
+
+    [class^="icon-"],
+    .fwds-symbol {
+        flex: none;
         width: 1.2em;
         margin-right: 4px;
         text-align: center;
     }
+    .dsLinkWords { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
     .dsLinkText { text-decoration: underline dotted; }
 }
 

@@ -12,12 +12,11 @@ namespace Piwik\Plugins\FeinwerkDashboardSegment;
 use Piwik\Common;
 use Piwik\Container\StaticContainer;
 use Piwik\DataTable\Renderer\Json;
-use Piwik\Db;
+use Piwik\Log\LoggerInterface;
 use Piwik\Nonce;
 use Piwik\Piwik;
 use Piwik\Plugin\Manager as PluginManager;
 use Piwik\Plugins\FeinwerkDashboardSegment\ConnectorInstaller\ConnectorInstaller;
-use Piwik\Plugins\FeinwerkDashboardSegment\Dao\WidgetSettings;
 use Piwik\Request;
 use Piwik\Url;
 use Piwik\View;
@@ -30,10 +29,12 @@ class Controller extends \Piwik\Plugin\Controller
      *   "widgets": {
      *     "<instanceId>": {
      *       "segment": {"action":"set","segment":"..."} | {"action":"remove"},   // optional
-     *       "period":  {"period":"day","date":"today"}                            // optional
+     *       "period":  {"period":"day","date":"today"},                           // optional
+     *       "compare": {"segment":"..."}                                          // optional, "" for all visits
      *     }
      *   },
-     *   "defaultAction": {"action":"set","segment":"..."} | {"action":"remove"} | null
+     *   "defaultAction": {"action":"set","segment":"..."} | {"action":"remove"} | null,
+     *   "sources": [{"idsite":1,"name":"..."}]   // only without settings here: the websites this dashboard has some for
      * }
      */
     public function getSettings()
@@ -41,7 +42,9 @@ class Controller extends \Piwik\Plugin\Controller
         Piwik::checkUserIsNotAnonymous();
         $request = Request::fromRequest();
 
-        $settings = API::getInstance()->getWidgetSettings($request->getIntegerParameter('idDashboard'), $request->getIntegerParameter('idSite', 0));
+        $idDashboard = $request->getIntegerParameter('idDashboard');
+        $idSite = $request->getIntegerParameter('idSite', 0);
+        $settings = API::getInstance()->getWidgetSettings($idDashboard, $idSite);
 
         $widgets = array();
         foreach ($settings['widgets'] as $uniqueId => $row) {
@@ -52,6 +55,9 @@ class Controller extends \Piwik\Plugin\Controller
             }
             if ($row['period'] !== null && $row['period'] !== '') {
                 $entry['period'] = array('period' => $row['period'], 'date' => $row['date']);
+            }
+            if ($row['compareSegment'] !== null && $row['compareSegment'] !== '') {
+                $entry['compare'] = array('segment' => $row['compareSegment'] === SegmentResolver::NONE ? '' : $row['compareSegment']);
             }
             if (!empty($entry)) {
                 $widgets[$uniqueId] = $entry;
@@ -67,7 +73,40 @@ class Controller extends \Piwik\Plugin\Controller
         return json_encode(array(
             'widgets'       => (object) $widgets,
             'defaultAction' => $defaultAction,
+            'sources'       => $defaultAction ? array() : $this->websitesOnOffer($idDashboard, $idSite),
         ));
+    }
+
+    /**
+     * An offer that fails must not cost the dashboard its settings.
+     *
+     * @return array<int,array{idsite:int,name:string}>
+     */
+    private function websitesOnOffer(int $idDashboard, int $idSite): array
+    {
+        try {
+            return (new SettingsFromWebsite())->offered(Piwik::getCurrentUserLogin(), $idDashboard, $idSite);
+        } catch (\Throwable $e) {
+            StaticContainer::get(LoggerInterface::class)->warning('FeinwerkDashboardSegment: could not list the websites with settings: {exception}', array('exception' => $e));
+            return array();
+        }
+    }
+
+    /** Takes the settings of this dashboard over from another website; answers what API::copySettingsFromWebsite() does. */
+    public function copySettings()
+    {
+        $this->checkTokenInUrl();
+        Piwik::checkUserIsNotAnonymous();
+
+        $request = Request::fromRequest();
+        $copied = API::getInstance()->copySettingsFromWebsite(
+            $request->getIntegerParameter('idDashboard'),
+            $request->getIntegerParameter('idSite', 0),
+            $request->getIntegerParameter('fromIdSite', 0)
+        );
+
+        Json::sendHeaderJSON();
+        return json_encode($copied);
     }
 
     public function saveWidgetSegment()
@@ -80,6 +119,24 @@ class Controller extends \Piwik\Plugin\Controller
         // 'period' and 'date' to every request, which would otherwise replace it. Raw values: the definition is stored
         // as written.
         API::getInstance()->setWidgetSegment(
+            $request->getIntegerParameter('idDashboard'),
+            $request->getIntegerParameter('idSite', 0),
+            $request->getStringParameter('widgetUniqueId', ''),
+            $request->getStringParameter('segmentValue', '')
+        );
+
+        Json::sendHeaderJSON();
+        return json_encode(array('result' => 'success'));
+    }
+
+    public function saveWidgetComparison()
+    {
+        $this->checkTokenInUrl();
+        Piwik::checkUserIsNotAnonymous();
+
+        $request = Request::fromRequest();
+        // see saveWidgetSegment()
+        API::getInstance()->setWidgetComparison(
             $request->getIntegerParameter('idDashboard'),
             $request->getIntegerParameter('idSite', 0),
             $request->getStringParameter('widgetUniqueId', ''),
@@ -148,7 +205,7 @@ class Controller extends \Piwik\Plugin\Controller
             $result[] = self::segmentEntry($segment, false);
         }
         $starters = (new StarterSegments())->missing($idSite, array_column($result, 'definition'));
-        foreach ($this->deletedSegments($idSite) as $segment) {
+        foreach (SavedSegments::deletedInUse($idSite) as $segment) {
             if (isset($known[(string) $segment['definition']])) {
                 continue;
             }
@@ -191,37 +248,6 @@ class Controller extends \Piwik\Plugin\Controller
             'login'      => (string) $segment['login'],
             'shared'     => (int) $segment['enable_all_users'] === 1,
             'deleted'    => $deleted,
-        );
-    }
-
-    /**
-     * Segments deleted in Matomo's segment editor (Matomo keeps them, marked as deleted) that the current user's widgets
-     * or defaults on this site still use and the user could see there: their own and shared ones, every one for a super
-     * user. The newest first.
-     *
-     * @return array<int,array<string,mixed>>
-     */
-    private function deletedSegments(int $idSite): array
-    {
-        $inUse = $idSite > 0 ? (new WidgetSettings())->segmentsInUse(Piwik::getCurrentUserLogin(), $idSite) : array();
-        if (!$inUse) {
-            return array();
-        }
-        $where = array('`deleted` = 1', '`definition` IN (' . implode(', ', array_fill(0, count($inUse), '?')) . ')');
-        $bind = $inUse;
-        if ($idSite > 0) {
-            $where[] = '(`enable_only_idsite` = 0 OR `enable_only_idsite` = ?)';
-            $bind[] = $idSite;
-        }
-        if (!Piwik::hasUserSuperUserAccess()) {
-            // logins compared exactly: "anna" and "Anna" are two Matomo users
-            $where[] = '(CAST(`login` AS BINARY) = CAST(? AS BINARY) OR `enable_all_users` = 1)';
-            $bind[] = Piwik::getCurrentUserLogin();
-        }
-        return Db::fetchAll(
-            'SELECT `name`, `definition`, `login`, `enable_all_users` FROM ' . Common::prefixTable('segment')
-            . ' WHERE ' . implode(' AND ', $where) . ' ORDER BY `ts_last_edit` DESC',
-            $bind
         );
     }
 

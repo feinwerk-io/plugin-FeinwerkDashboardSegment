@@ -34,9 +34,13 @@ __Can the same widget appear twice with different segments or time ranges?__
 
 Yes. In the segment menu of a widget, the copy symbol next to a segment adds a copy of the widget with that segment right below it, for example to compare all visits with mobile visitors. The time range menu has the same symbol, for example to see last month below this month. On a phone or tablet, use "Add a copy with another segment" or "Add a copy with another time range" below the list.
 
+__Can I compare two segments in one table?__
+
+Yes. Open the segment menu of the widget and choose "Compare with a segment". The table then shows both segments row by row, for example mobile visitors and all visits, while the rest of the dashboard stays as it is. "×" on the chip under the widget title ends the comparison. For more than two segments use Matomo's own comparison at the top, which applies to the whole page.
+
 __Are my choices the same on every website?__
 
-No. Segments and time ranges are stored per user, dashboard and website, so each website keeps its own setup.
+No. Segments and time ranges are stored per user, dashboard and website, so each website keeps its own setup. Where a dashboard has no settings for a website yet, the menu of the "Default segment" button offers to copy those of another website. Segments that do not exist there are left out and named, a comparison stays behind together with the widget's own segment, and everything else is copied. Nothing you have set is ever replaced. To use a segment on several websites, make it available for all websites in Matomo's segment editor (the ready-made segments are created for one website).
 
 __What do anonymous visitors of a public dashboard see?__
 

@@ -1,5 +1,19 @@
 # Changelog
 
+## 6.6.0
+
+- "Compare with a segment" in the segment menu of a report table: the table shows two segments row by row, for example
+  mobile visitors against all visits, while the rest of the dashboard stays as it is. A chip under the widget title names
+  the second segment and ends the comparison. It is remembered like the segment and goes along when the widget is copied
+  and when the dashboard is copied or shared.
+- Segments and time ranges from another website: where a dashboard has none for a website yet, the menu of the "Default
+  segment" button copies those of another website, with the default segment and the comparisons. Segments that are not saved
+  for the website are left out and named.
+- The tooltip of a button no longer lies over the menu it has opened, and the frame around the chosen row of a menu is easier
+  to see in dark mode.
+- API: `setWidgetComparison`, `getWebsitesWithSettings` and `copySettingsFromWebsite`; `getWidgetSettings` returns
+  `compareSegment` for each widget.
+
 ## 6.5.1
 
 - Row evolution, transitions and page performance, opened from a report table with a segment or a time range of its own,
